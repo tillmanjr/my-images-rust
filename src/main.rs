@@ -4,6 +4,7 @@
 mod app;
 mod frame;
 mod header;
+mod icon_art;
 mod instance;
 mod layouts;
 mod library;

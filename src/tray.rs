@@ -1,5 +1,6 @@
 //! The tray icon and its menu: the app's home for app-wide actions.
 
+use crate::icon_art;
 use std::collections::HashMap;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
@@ -135,32 +136,7 @@ fn build_menu(state: &MenuState) -> (Menu, HashMap<MenuId, Action>) {
     (menu, actions)
 }
 
-/// A small picture-frame icon: an AntiqueWhite frame around a dark landscape with a hill
-/// and a sun, drawn at 32x32.
 fn app_icon() -> Icon {
-    const N: u32 = 32;
-    let frame = [250u8, 235, 215, 255];
-    let inside = [32u8, 32, 32, 255];
-    let hill = [128u8, 150, 120, 255];
-    let sun = [235u8, 200, 120, 255];
-    let mut rgba = Vec::with_capacity((N * N * 4) as usize);
-    for y in 0..N {
-        for x in 0..N {
-            let border = x < 3 || y < 5 || x >= N - 3 || y >= N - 5;
-            let (fx, fy) = (f64::from(x), f64::from(y));
-            let in_sun = (fx - 21.0).powi(2) + (fy - 11.5).powi(2) <= 9.0;
-            let in_hill = fy >= 18.0 + ((fx - 11.0) / 7.0).powi(2) * 3.0;
-            let px = if border {
-                frame
-            } else if in_sun {
-                sun
-            } else if in_hill {
-                hill
-            } else {
-                inside
-            };
-            rgba.extend_from_slice(&px);
-        }
-    }
-    Icon::from_rgba(rgba, N, N).expect("icon dimensions match the buffer")
+    const SIZE: u32 = 32;
+    Icon::from_rgba(icon_art::rgba(SIZE), SIZE, SIZE).expect("icon dimensions match the buffer")
 }

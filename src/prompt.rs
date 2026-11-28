@@ -2,6 +2,7 @@
 
 use crate::frame::BACKGROUND;
 use crate::header::{ANTIQUE_WHITE, GRAY, TextEngine};
+use crate::icon_art;
 use crate::layouts::clean_name;
 use crate::picture::rgb;
 use softbuffer::Surface;
@@ -11,7 +12,7 @@ use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::KeyEvent;
 use winit::event_loop::{ActiveEventLoop, OwnedDisplayHandle};
 use winit::keyboard::{Key, NamedKey};
-use winit::window::{Window, WindowButtons, WindowLevel};
+use winit::window::{Icon, Window, WindowButtons, WindowLevel};
 
 const WIDTH: f64 = 380.0;
 const HEIGHT: f64 = 120.0;
@@ -51,6 +52,7 @@ impl Prompt {
             .with_inner_size(LogicalSize::new(WIDTH, HEIGHT))
             .with_resizable(false)
             .with_enabled_buttons(WindowButtons::CLOSE)
+            .with_window_icon(Icon::from_rgba(icon_art::rgba(32), 32, 32).ok())
             .with_window_level(WindowLevel::AlwaysOnTop);
         if let Some(monitor) = event_loop.primary_monitor() {
             let scale = monitor.scale_factor();
