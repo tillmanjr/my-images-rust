@@ -1,6 +1,6 @@
 //! The title area at the top of a frame: wrapped file-name text and the close button.
 
-use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, Wrap};
+use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Wrap};
 
 // Logical pixels. 9.75 pt at 96 dpi is 13 px; the paddings follow 1.1.2's 18/6 layout.
 const FONT_PX: f32 = 13.0;
@@ -22,22 +22,16 @@ pub struct TextEngine {
     fonts: FontSystem,
     cache: SwashCache,
     family: String,
-    /// The family has no bold face (Microsoft Sans Serif doesn't), so bold is simulated
-    /// by drawing each glyph twice, offset sideways, as GDI does.
-    fake_bold: bool,
 }
 
 impl TextEngine {
     pub fn new() -> Self {
         let fonts = FontSystem::new();
-        let has_family = |name: &str, bold_only: bool| {
-            fonts.db().faces().any(|f| {
-                f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) && (!bold_only || f.weight.0 >= 600)
-            })
+        let installed = |name: &&&str| {
+            fonts.db().faces().any(|f| f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)))
         };
-        let family = TITLE_FONTS.iter().find(|name| has_family(name, false)).unwrap_or(&TITLE_FONTS[0]);
-        let fake_bold = !has_family(family, true);
-        Self { fonts, cache: SwashCache::new(), family: family.to_string(), fake_bold }
+        let family = TITLE_FONTS.iter().find(installed).unwrap_or(&TITLE_FONTS[0]).to_string();
+        Self { fonts, cache: SwashCache::new(), family }
     }
 
     fn layout(&mut self, text: &str, width_logical: f64, scale: f64) -> Buffer {
@@ -47,7 +41,7 @@ impl TextEngine {
         buffer.set_wrap(Wrap::WordOrGlyph);
         let text_w = ((width_logical - 2.0 * PAD_X).max(1.0) as f32) * scale;
         buffer.set_size(Some(text_w), None);
-        let attrs = Attrs::new().family(Family::Name(&self.family)).weight(Weight::BOLD);
+        let attrs = Attrs::new().family(Family::Name(&self.family));
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.fonts, false);
         buffer
@@ -73,34 +67,22 @@ impl TextEngine {
         let ox = (PAD_X * scale).round() as i32;
         let oy = (PAD_TOP * scale).round() as i32;
         let rows = pixels.len() as i32 / stride as i32;
-        let bold_offsets: &[i32] = if self.fake_bold { &[0, (scale.round() as i32).max(1)] } else { &[0] };
-
-        // Glyph coverage is collected first and blended once, so the doubled strokes of
-        // fake bold don't over-darken their anti-aliased edges.
-        let mut coverage = vec![0u8; pixels.len()];
         let cosmic_color = Color::rgb(color[0], color[1], color[2]);
         buffer.draw(&mut self.fonts, &mut self.cache, cosmic_color, |x, y, w, h, c| {
-            if c.a() == 0 {
+            let a = u32::from(c.a());
+            if a == 0 {
                 return;
             }
             for py in (oy + y)..(oy + y + h as i32) {
                 for px in (ox + x)..(ox + x + w as i32) {
-                    for dx in bold_offsets {
-                        let px = px + dx;
-                        if px < 0 || py < 0 || px >= stride as i32 || py >= rows {
-                            continue;
-                        }
-                        let i = (py as u32 * stride + px as u32) as usize;
-                        coverage[i] = coverage[i].max(c.a());
+                    if px < 0 || py < 0 || px >= stride as i32 || py >= rows {
+                        continue;
                     }
+                    let i = (py as u32 * stride + px as u32) as usize;
+                    pixels[i] = blend(pixels[i], color, a);
                 }
             }
         });
-        for (pixel, &a) in pixels.iter_mut().zip(&coverage) {
-            if a > 0 {
-                *pixel = blend(*pixel, color, u32::from(a));
-            }
-        }
     }
 }
 

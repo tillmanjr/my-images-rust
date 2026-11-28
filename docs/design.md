@@ -48,11 +48,10 @@ Fixes and changes:
 - **Memory:** only the images currently on screen are decoded and held in memory, each
   freed when its window moves on. 1.1.2 kept every image loaded and leaked a copy on
   every move.
-- **Font:** Microsoft Sans Serif, bold, 9.75 pt (Segoe UI if it is missing). 1.1.2's
-  code asked for Monospac821 BT, but that font isn't installed, so WinForms silently
-  showed Microsoft Sans Serif; that proportional look is the one kept. Microsoft Sans
-  Serif has no bold face, so bold is simulated the way GDI does it: each glyph is drawn
-  twice, one pixel apart.
+- **Font:** Microsoft Sans Serif, regular, 9.75 pt (Segoe UI if it is missing). 1.1.2's
+  code asked for Monospac821 BT Bold, but that font isn't installed, so WinForms
+  silently showed Microsoft Sans Serif in a simulated bold. The proportional look is
+  kept, without the bold.
 - **Title cleanup:** 1.1.2 put a space before *any* character that isn't a lowercase
   letter, so `IMG_0650` became "I M G _ 0 6 5 0". The new rules: `_` also becomes a
   space, and spaces go only at lower→Upper boundaries and at the end of an acronym
