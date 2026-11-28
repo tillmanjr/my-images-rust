@@ -13,11 +13,13 @@ use std::rc::Rc;
 use std::time::Instant;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event_loop::OwnedDisplayHandle;
-use winit::window::{Window, WindowButtons};
+use winit::window::{CursorIcon, ResizeDirection, Window};
 
 pub const BACKGROUND: [u8; 3] = [32, 32, 32];
 /// Smallest bounding box a user can resize to, as in 1.1.2.
 const MIN_BOX: f64 = 200.0;
+/// How close to an edge (logical px) a Ctrl-mode drag resizes instead of moving.
+const RESIZE_GRIP: f64 = 8.0;
 
 pub struct Frame {
     pub window: Rc<Window>,
@@ -33,7 +35,6 @@ pub struct Frame {
     pub ctrl_mode: bool,
     /// The inner size last requested by `refit`, in physical pixels.
     fitted: PhysicalSize<u32>,
-    pub hovered: bool,
     pub cursor: (f64, f64),
     pub last_header_press: Option<(Instant, (f64, f64))>,
 }
@@ -51,7 +52,6 @@ impl Frame {
             bounds,
             ctrl_mode: false,
             fitted,
-            hovered: false,
             cursor: (0.0, 0.0),
             last_header_press: None,
         }
@@ -70,7 +70,8 @@ impl Frame {
 
     pub fn placement(&self) -> WindowPlacement {
         let pos = self.window.outer_position().unwrap_or_default();
-        WindowPlacement { x: pos.x, y: pos.y, box_width: self.bounds.w, box_height: self.bounds.h }
+        let image = self.current_path().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
+        WindowPlacement { x: pos.x, y: pos.y, box_width: self.bounds.w, box_height: self.bounds.h, image }
     }
 
     fn outer_rect(&self) -> Rect {
@@ -109,16 +110,14 @@ impl Frame {
         self.window.request_redraw();
     }
 
-    /// Hold Ctrl: show a resizable border so the window can be moved and resized.
+    /// Hold Ctrl: the window stays borderless but shows an outline and the close button;
+    /// dragging moves it and dragging an edge resizes it.
     pub fn enter_ctrl_mode(&mut self) {
         self.ctrl_mode = true;
         self.due = None;
-        self.window.set_decorations(true);
         self.window.set_resizable(true);
-        self.window.set_enabled_buttons(WindowButtons::empty());
         self.window.set_min_inner_size(Some(LogicalSize::new(MIN_BOX, MIN_BOX)));
-        // Keep the image area the same size while the border is added.
-        let _ = self.window.request_inner_size(self.fitted);
+        self.update_cursor_icon();
         self.window.request_redraw();
     }
 
@@ -134,7 +133,7 @@ impl Frame {
         }
         self.window.set_min_inner_size(None::<LogicalSize<f64>>);
         self.window.set_resizable(false);
-        self.window.set_decorations(false);
+        self.window.set_cursor(CursorIcon::Default);
         resized
     }
 
@@ -149,7 +148,42 @@ impl Frame {
     }
 
     pub fn over_close_button(&self, x: f64, y: f64) -> bool {
-        !self.ctrl_mode && header::hits_close_button(self.window.inner_size().width, self.window.scale_factor(), x, y)
+        self.ctrl_mode && header::hits_close_button(self.window.inner_size().width, self.window.scale_factor(), x, y)
+    }
+
+    /// In Ctrl mode, the edge or corner under the cursor, for resizing.
+    pub fn resize_edge(&self) -> Option<ResizeDirection> {
+        let size = self.window.inner_size();
+        let grip = RESIZE_GRIP * self.window.scale_factor();
+        let (x, y) = self.cursor;
+        let (w, h) = (f64::from(size.width), f64::from(size.height));
+        let (left, right, top, bottom) = (x < grip, x >= w - grip, y < grip, y >= h - grip);
+        Some(match (left, right, top, bottom) {
+            (true, _, true, _) => ResizeDirection::NorthWest,
+            (_, true, true, _) => ResizeDirection::NorthEast,
+            (true, _, _, true) => ResizeDirection::SouthWest,
+            (_, true, _, true) => ResizeDirection::SouthEast,
+            (true, ..) => ResizeDirection::West,
+            (_, true, ..) => ResizeDirection::East,
+            (_, _, true, _) => ResizeDirection::North,
+            (_, _, _, true) => ResizeDirection::South,
+            _ => return None,
+        })
+    }
+
+    pub fn update_cursor_icon(&self) {
+        if !self.ctrl_mode {
+            return;
+        }
+        let icon = match self.resize_edge() {
+            Some(ResizeDirection::East | ResizeDirection::West) => CursorIcon::EwResize,
+            Some(ResizeDirection::North | ResizeDirection::South) => CursorIcon::NsResize,
+            Some(ResizeDirection::NorthWest | ResizeDirection::SouthEast) => CursorIcon::NwseResize,
+            Some(ResizeDirection::NorthEast | ResizeDirection::SouthWest) => CursorIcon::NeswResize,
+            None if self.over_close_button(self.cursor.0, self.cursor.1) => CursorIcon::Default,
+            None => CursorIcon::Move,
+        };
+        self.window.set_cursor(icon);
     }
 
     pub fn redraw(&mut self, text: &mut TextEngine) {
@@ -160,7 +194,7 @@ impl Frame {
         let scale = self.window.scale_factor();
         let title = self.title();
         let header_px = (self.header_height_px(text).round() as u32).min(size.height);
-        let (paused, hovered, ctrl_mode) = (self.paused, self.hovered, self.ctrl_mode);
+        let (paused, ctrl_mode) = (self.paused, self.ctrl_mode);
 
         if let Err(e) = self.surface.resize(w, h) {
             eprintln!("Surface resize failed: {e}");
@@ -200,12 +234,27 @@ impl Frame {
         let width_logical = f64::from(size.width) / scale;
         let header_rows = (header_px * size.width) as usize;
         text.draw(&mut buffer[..header_rows], size.width, &title, width_logical, scale, color);
-        if hovered && !ctrl_mode {
+        if ctrl_mode {
             header::draw_close_button(&mut buffer[..header_rows], size.width, scale, ANTIQUE_WHITE);
+            draw_outline(&mut buffer, size.width, size.height, scale);
         }
 
         if let Err(e) = buffer.present() {
             eprintln!("Present failed: {e}");
+        }
+    }
+}
+
+/// Ctrl mode's cue that the window can be moved and resized: a thin AntiqueWhite outline.
+fn draw_outline(pixels: &mut [u32], w: u32, h: u32, scale: f64) {
+    let t = (scale.round() as u32).max(1).min(w / 2).min(h / 2);
+    let color = rgb(ANTIQUE_WHITE);
+    for y in 0..h {
+        let edge_row = y < t || y >= h - t;
+        for x in 0..w {
+            if edge_row || x < t || x >= w - t {
+                pixels[(y * w + x) as usize] = color;
+            }
         }
     }
 }

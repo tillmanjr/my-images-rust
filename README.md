@@ -13,8 +13,8 @@ Put `my-images.exe` in a folder with an `images\` folder next to it, and run it.
 | Left click on image | Next image |
 | Right click on image | Previous image |
 | Middle click on image | Pause / resume (title dims to gray while paused) |
-| Double-click title, or the × shown on hover | Close this window |
-| Hold Ctrl | Border appears: move or resize; the new size becomes the window's size limit |
+| Double-click title | Close this window |
+| Hold Ctrl | Outline and × appear: drag to move, drag an edge to resize (the new size becomes the window's size limit), click × to close |
 | Ctrl+N | New window next to this one |
 
 The last window closing quits the app.

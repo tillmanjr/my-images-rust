@@ -91,6 +91,7 @@ impl App {
     fn open_frame(&mut self, event_loop: &ActiveEventLoop, placement: Option<WindowPlacement>, after: Option<PathBuf>) {
         let Some(context) = &self.context else { return };
         let bounds = placement
+            .as_ref()
             .map(|p| Size { w: p.box_width, h: p.box_height })
             .unwrap_or(Size { w: DEFAULT_BOX, h: DEFAULT_BOX });
 
@@ -102,7 +103,7 @@ impl App {
             .with_skip_taskbar(true)
             .with_visible(false)
             .with_inner_size(LogicalSize::new(bounds.w, bounds.h));
-        if let Some(p) = placement {
+        if let Some(p) = &placement {
             // A monitor that is no longer connected: move onto the nearest one.
             let r = Rect { x: p.x, y: p.y, w: bounds.w as i32, h: bounds.h as i32 };
             let r = platform::work_area_near(r).map_or(r, |wa| sizing::clamp_into(r, wa));
@@ -127,12 +128,31 @@ impl App {
         let id = window.id();
         let mut frame = Frame::new(window, surface, bounds);
         frame.due = Some(Instant::now() + self.interval());
-        let picture = self.pick_picture(Some(id), after.as_deref(), Step::NextUnshown);
+        // The placement's own image if it is still there; otherwise the next one after it.
+        let wanted = placement.and_then(|p| p.image).map(|name| self.library.dir().join(name));
+        let picture = match wanted.as_deref().and_then(|path| self.load_exact(path)) {
+            Some(picture) => Some(picture),
+            None => self.pick_picture(Some(id), wanted.as_deref().or(after.as_deref()), Step::NextUnshown),
+        };
         frame.picture = picture;
         frame.message = self.no_images_message();
         frame.refit(&mut self.text);
         frame.window.set_visible(true);
         self.frames.insert(id, frame);
+    }
+
+    fn load_exact(&mut self, path: &Path) -> Option<Picture> {
+        if self.failed.contains(path) || !path.is_file() {
+            return None;
+        }
+        match Picture::load(path, self.max_image.0, self.max_image.1) {
+            Ok(picture) => Some(picture),
+            Err(e) => {
+                eprintln!("Could not load {}: {e}", path.display());
+                self.failed.insert(path.to_path_buf());
+                None
+            }
+        }
     }
 
     fn no_images_message(&self) -> String {
@@ -219,6 +239,7 @@ impl App {
         let offset = (NEW_WINDOW_OFFSET * frame.window.scale_factor()).round() as i32;
         placement.x += offset;
         placement.y += offset;
+        placement.image = None;
         let after = frame.current_path().map(Path::to_path_buf);
         self.open_frame(event_loop, Some(placement), after);
     }
@@ -308,7 +329,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.max_image = max;
         }
         self.start_watching();
-        let placement = self.settings.last_window;
+        let placement = self.settings.last_window.clone();
         self.open_frame(event_loop, placement, None);
         if self.frames.is_empty() {
             event_loop.exit();
@@ -376,22 +397,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorMoved { position, .. } => {
                 if let Some(frame) = self.frames.get_mut(&id) {
                     frame.cursor = (position.x, position.y);
-                    if !frame.hovered {
-                        frame.hovered = true;
-                        frame.window.request_redraw();
-                    }
-                }
-            }
-            WindowEvent::CursorEntered { .. } => {
-                if let Some(frame) = self.frames.get_mut(&id) {
-                    frame.hovered = true;
-                    frame.window.request_redraw();
-                }
-            }
-            WindowEvent::CursorLeft { .. } => {
-                if let Some(frame) = self.frames.get_mut(&id) {
-                    frame.hovered = false;
-                    frame.window.request_redraw();
+                    frame.update_cursor_icon();
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => self.mouse_input(event_loop, id, state, button),
@@ -424,31 +430,46 @@ impl App {
         let Some(frame) = self.frames.get(&id) else { return };
         let (x, y) = frame.cursor;
         let in_header = frame.in_header(&mut self.text, y);
-        let over_close = frame.over_close_button(x, y);
+        let ctrl_mode = frame.ctrl_mode;
 
-        if in_header {
-            match (button, state) {
-                (MouseButton::Left, ElementState::Released) if over_close => self.close_frame(event_loop, id),
-                (MouseButton::Left, ElementState::Pressed) if !over_close => {
-                    let now = Instant::now();
-                    let Some(frame) = self.frames.get_mut(&id) else { return };
-                    let double = frame.last_header_press.is_some_and(|(t, (px, py))| {
-                        now.duration_since(t) <= platform::double_click_time()
-                            && (px - x).abs() <= 4.0
-                            && (py - y).abs() <= 4.0
-                    });
-                    if double {
-                        self.close_frame(event_loop, id);
-                    } else {
-                        frame.last_header_press = Some((now, (x, y)));
-                    }
-                }
-                _ => {}
+        // The close button exists only in Ctrl mode.
+        if frame.over_close_button(x, y) {
+            if (button, state) == (MouseButton::Left, ElementState::Released) {
+                self.close_frame(event_loop, id);
             }
             return;
         }
 
-        if state != ElementState::Released {
+        if in_header && (button, state) == (MouseButton::Left, ElementState::Pressed) {
+            let now = Instant::now();
+            let Some(frame) = self.frames.get_mut(&id) else { return };
+            let double = frame.last_header_press.is_some_and(|(t, (px, py))| {
+                now.duration_since(t) <= platform::double_click_time() && (px - x).abs() <= 4.0 && (py - y).abs() <= 4.0
+            });
+            if double {
+                self.close_frame(event_loop, id);
+                return;
+            }
+            frame.last_header_press = Some((now, (x, y)));
+        }
+
+        // Ctrl mode: a left drag moves the window, or resizes it from an edge.
+        if ctrl_mode {
+            if (button, state) == (MouseButton::Left, ElementState::Pressed)
+                && let Some(frame) = self.frames.get(&id)
+            {
+                let result = match frame.resize_edge() {
+                    Some(edge) => frame.window.drag_resize_window(edge),
+                    None => frame.window.drag_window(),
+                };
+                if let Err(e) = result {
+                    eprintln!("Could not start moving or resizing: {e}");
+                }
+            }
+            return;
+        }
+
+        if in_header || state != ElementState::Released {
             return;
         }
         match button {

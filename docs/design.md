@@ -27,8 +27,7 @@ Kept from 1.1.2:
   collapsed. Long names wrap onto more lines.
 - Mouse on the image: **left** = next, **right** = previous, **middle** = pause/resume.
 - **Double-click the title** closes this window.
-- **Hold Ctrl** shows a resizable border so the window can be moved and resized; the
-  timer is held while the border is shown.
+- **Hold Ctrl** to move and resize the window; the timer is held meanwhile.
 
 Fixes and changes:
 
@@ -37,8 +36,12 @@ Fixes and changes:
 - **Resume restarts** the countdown from the full interval. Manual next/previous also
   restarts it, as in 1.1.2.
 - **Ctrl mode** ends only when Ctrl is released. In 1.1.2 releasing any key ended it.
-- **Close button:** a small × at the right end of the title area, shown while the
-  mouse is over the window. It closes only that window.
+  The window stays borderless; there is no Windows title bar, so the title is shown
+  only once. Instead it shows a thin AntiqueWhite outline. Dragging moves the window;
+  dragging within 8 px of an edge or corner resizes it, with matching cursors. Clicks
+  don't change images in Ctrl mode.
+- **Close button:** a small × at the right end of the title area, shown **only in Ctrl
+  mode**. It closes only that window.
 - **Title wrapping** measures the real wrapped height of the text, breaking at word
   boundaries, using the font's actual line height. 1.1.2 used fixed 22 px steps plus
   floor-based math, which left extra blank lines.
@@ -112,12 +115,14 @@ The app's home. Menu:
 
 - All of the app's files live **next to the exe**, making it portable alongside
   `images\`.
-  - `settings.toml`: interval, startup layout name, last-used window position and
-    bounding box.
+  - `settings.toml`: interval, startup layout name, and the last-closed window's
+    position, bounding box, and image.
   - `layouts\<name>.toml`: one file per layout. For each window: image file name
     (relative to `images\`), position, bounding box, paused.
 - **Startup:** if a startup layout is set, it's loaded. Otherwise one window opens at
-  the last-used position and bounding box, running, on the first image.
+  the last-used position and bounding box, running, on the last-shown image (or the
+  next one after it, if that file is gone). Saved when the window closes and on Ctrl
+  release.
 - **Loading a layout** replaces the current windows. A window whose image is missing
   still opens at its saved position and size, shows the next image in the list
   instead, and keeps its saved paused state; a tray notification lists the missing

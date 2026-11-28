@@ -22,13 +22,16 @@ impl Default for Settings {
     }
 }
 
-/// Outer position in physical pixels; bounding box in logical pixels.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+/// Outer position in physical pixels; bounding box in logical pixels; the image shown,
+/// as a file name inside the images folder.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct WindowPlacement {
     pub x: i32,
     pub y: i32,
     pub box_width: f64,
     pub box_height: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 pub struct SettingsFile {
@@ -76,7 +79,7 @@ mod tests {
         let s = Settings {
             interval_secs: 60,
             startup_layout: Some("Desk".into()),
-            last_window: Some(WindowPlacement { x: -1200, y: 40, box_width: 520.0, box_height: 380.0 }),
+            last_window: Some(WindowPlacement { x: -1200, y: 40, box_width: 520.0, box_height: 380.0, image: Some("Saturn.png".into()) }),
         };
         let text = toml::to_string_pretty(&s).unwrap();
         assert_eq!(toml::from_str::<Settings>(&text).unwrap(), s);
