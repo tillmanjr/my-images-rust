@@ -9,7 +9,7 @@ use crate::platform;
 use crate::prompt::{Prompt, PromptResult};
 use crate::settings::{DEFAULT_BOX, Settings, SettingsFile, WindowPlacement};
 use crate::sizing::{self, Rect, Size};
-use crate::tray::{Action, MenuState, Tray};
+use crate::tray::{Action, MenuState, Notice, Tray};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -59,6 +59,8 @@ pub struct App {
     layouts: LayoutStore,
     tray: Option<Tray>,
     prompt: Option<Prompt>,
+    /// The layout last loaded or saved; the tray's "Save" updates it in place.
+    current_layout: Option<String>,
     /// The image window most recently focused; where "New window" opens next to.
     last_focused: Option<WindowId>,
 }
@@ -103,6 +105,7 @@ impl App {
             layouts,
             tray: None,
             prompt: None,
+            current_layout: None,
             last_focused: None,
         }
     }
@@ -587,8 +590,13 @@ fn end_ctrl_mode(frame: &mut Frame, text: &mut TextEngine, interval: Duration) {
 
 // Tray, layouts and the save prompt.
 impl App {
-    fn menu_state(&self) -> (Vec<String>, Option<String>, u64) {
-        (self.layouts.names(), self.settings.startup_layout.clone(), self.settings.interval_secs)
+    fn menu_state(&self) -> MenuState {
+        MenuState {
+            layouts: self.layouts.names(),
+            startup_layout: self.settings.startup_layout.clone(),
+            current_layout: self.current_layout.clone(),
+            interval_secs: self.settings.interval_secs,
+        }
     }
 
     fn start_tray(&mut self) {
@@ -596,24 +604,26 @@ impl App {
         tray_icon::menu::MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: tray_icon::menu::MenuEvent| {
             let _ = proxy.send_event(UserEvent::Menu(event.id));
         })));
-        let (layouts, startup, interval_secs) = self.menu_state();
-        let state = MenuState { layouts: &layouts, startup_layout: startup.as_deref(), interval_secs };
-        match Tray::new(&state) {
+        match Tray::new(&self.menu_state()) {
             Ok(tray) => self.tray = Some(tray),
             Err(e) => eprintln!("Could not create the tray icon: {e}"),
         }
     }
 
     fn rebuild_tray_menu(&mut self) {
-        let (layouts, startup, interval_secs) = self.menu_state();
+        let state = self.menu_state();
         if let Some(tray) = self.tray.as_mut() {
-            tray.rebuild(&MenuState { layouts: &layouts, startup_layout: startup.as_deref(), interval_secs });
+            tray.rebuild(&state);
         }
     }
 
     fn notify(&self, title: &str, message: &str) {
+        self.notify_as(Notice::Warning, title, message);
+    }
+
+    fn notify_as(&self, notice: Notice, title: &str, message: &str) {
         match &self.tray {
-            Some(tray) => tray.notify(title, message),
+            Some(tray) => tray.notify(notice, title, message),
             None => eprintln!("{title}: {message}"),
         }
     }
@@ -630,6 +640,7 @@ impl App {
                     }
                 }
             }
+            Action::SaveCurrent(name) => self.save_layout(&name),
             Action::SaveLayout => self.open_prompt(event_loop),
             Action::LoadLayout(name) => {
                 self.load_layout(event_loop, &name);
@@ -644,6 +655,9 @@ impl App {
                 if platform::confirm("Delete layout", &format!("Delete the layout \u{201c}{name}\u{201d}?")) {
                     if let Err(e) = self.layouts.delete(&name) {
                         self.notify("Could not delete the layout", &e);
+                    }
+                    if self.current_layout.as_deref() == Some(name.as_str()) {
+                        self.current_layout = None;
                     }
                     if self.settings.startup_layout.as_deref() == Some(name.as_str()) {
                         self.settings.startup_layout = None;
@@ -707,6 +721,8 @@ impl App {
         if !missing.is_empty() {
             self.notify(&format!("Missing images in \u{201c}{name}\u{201d}"), &missing.join(", "));
         }
+        self.current_layout = Some(name.to_string());
+        self.rebuild_tray_menu();
         true
     }
 
@@ -717,7 +733,8 @@ impl App {
         }
         let Some(context) = &self.context else { return };
         let existing = self.layouts.names();
-        let suggestion = suggested_name(&existing);
+        // "Save layout as…" starts from the current layout's name, if there is one.
+        let suggestion = self.current_layout.clone().unwrap_or_else(|| suggested_name(&existing));
         match Prompt::open(event_loop, context, suggestion, existing) {
             Ok(prompt) => self.prompt = Some(prompt),
             Err(e) => eprintln!("Could not open the save window: {e}"),
@@ -729,6 +746,7 @@ impl App {
         match event {
             WindowEvent::CloseRequested => self.prompt = None,
             WindowEvent::RedrawRequested => prompt.redraw(&mut self.text),
+            WindowEvent::ModifiersChanged(modifiers) => prompt.set_modifiers(modifiers.state()),
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => match prompt.key(&event) {
                 PromptResult::Pending => {}
                 PromptResult::Cancel => self.prompt = None,
@@ -747,7 +765,11 @@ impl App {
         // Top-to-bottom, left-to-right, so the file reads in screen order.
         windows.sort_by_key(|w| (w.placement.y, w.placement.x));
         match self.layouts.save(name, &Layout { windows }) {
-            Ok(()) => self.rebuild_tray_menu(),
+            Ok(()) => {
+                self.current_layout = Some(name.to_string());
+                self.rebuild_tray_menu();
+                self.notify_as(Notice::Info, "Layout saved", &format!("\u{201c}{name}\u{201d}"));
+            }
             Err(e) => self.notify("Could not save the layout", &e),
         }
     }

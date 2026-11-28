@@ -17,8 +17,8 @@ Put `my-images.exe` in a folder with an `images\` folder next to it, and run it.
 | Hold Ctrl | Outline and × appear: drag to move, drag an edge to resize (the new size becomes the window's size limit), click × to close |
 | Ctrl+N | New window next to this one |
 
-The tray icon's menu has New window, Save layout…, Layouts (load, load at startup,
-delete), Interval, Bring all windows to front, and Quit. Layouts are saved as
+The tray icon's menu has New window, Save "<current layout>", Save layout as…, Layouts
+(load, load at startup, delete), Interval, Bring all windows to front, and Quit. Layouts are saved as
 `layouts\<name>.toml` next to the exe. The last window closing quits the app.
 
 ## Build

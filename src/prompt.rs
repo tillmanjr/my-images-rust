@@ -5,13 +5,14 @@ use crate::header::{ANTIQUE_WHITE, GRAY, TextEngine};
 use crate::icon_art;
 use crate::layouts::clean_name;
 use crate::picture::rgb;
+use crate::platform;
 use softbuffer::Surface;
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::KeyEvent;
 use winit::event_loop::{ActiveEventLoop, OwnedDisplayHandle};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Icon, Window, WindowButtons, WindowLevel};
 
 const WIDTH: f64 = 380.0;
@@ -38,6 +39,7 @@ pub struct Prompt {
     /// The suggested name is selected: the first character typed replaces it.
     selected: bool,
     existing: Vec<String>,
+    modifiers: ModifiersState,
 }
 
 impl Prompt {
@@ -66,11 +68,55 @@ impl Prompt {
         let window = Rc::new(event_loop.create_window(attrs).map_err(|e| e.to_string())?);
         let surface = Surface::new(context, window.clone()).map_err(|e| e.to_string())?;
         window.focus_window();
-        Ok(Self { window, surface, value: suggestion, selected: true, existing })
+        Ok(Self { window, surface, value: suggestion, selected: true, existing, modifiers: ModifiersState::empty() })
+    }
+
+    pub fn set_modifiers(&mut self, modifiers: ModifiersState) {
+        self.modifiers = modifiers;
+    }
+
+    /// Inserts `text` at the end, replacing the selection. Runs of whitespace, such as a
+    /// pasted line break, become a single space.
+    fn insert(&mut self, text: &str) {
+        if text.chars().all(|c| c.is_control() && !c.is_whitespace()) {
+            return;
+        }
+        if self.selected {
+            self.value.clear();
+            self.selected = false;
+        }
+        for c in text.chars().filter(|c| c.is_whitespace() || !c.is_control()) {
+            let c = if c.is_whitespace() { ' ' } else { c };
+            if c == ' ' && self.value.ends_with(' ') {
+                continue;
+            }
+            if self.value.chars().count() < MAX_LEN {
+                self.value.push(c);
+            }
+        }
     }
 
     pub fn key(&mut self, event: &KeyEvent) -> PromptResult {
         if !event.state.is_pressed() {
+            return PromptResult::Pending;
+        }
+        // AltGr arrives as Ctrl+Alt and types characters, so it doesn't count as Ctrl.
+        let ctrl = self.modifiers.control_key() && !self.modifiers.alt_key();
+        let paste = (ctrl && event.physical_key == PhysicalKey::Code(KeyCode::KeyV))
+            || (self.modifiers.shift_key() && event.logical_key == Key::Named(NamedKey::Insert));
+        if paste {
+            if let Some(text) = platform::clipboard_text() {
+                self.insert(&text);
+                self.window.request_redraw();
+            }
+            return PromptResult::Pending;
+        }
+        if ctrl {
+            if event.physical_key == PhysicalKey::Code(KeyCode::KeyA) {
+                self.selected = !self.value.is_empty();
+                self.window.request_redraw();
+            }
+            // Other Ctrl combinations don't type anything.
             return PromptResult::Pending;
         }
         match &event.logical_key {
@@ -90,19 +136,11 @@ impl Prompt {
                 self.selected = false;
             }
             _ => {
-                let typed: String = event.text.as_deref().unwrap_or("").chars().filter(|c| !c.is_control()).collect();
-                if typed.is_empty() {
+                let typed = event.text.as_deref().unwrap_or("");
+                if typed.chars().all(char::is_control) {
                     return PromptResult::Pending;
                 }
-                if self.selected {
-                    self.value.clear();
-                    self.selected = false;
-                }
-                for c in typed.chars() {
-                    if self.value.chars().count() < MAX_LEN {
-                        self.value.push(c);
-                    }
-                }
+                self.insert(typed);
             }
         }
         self.window.request_redraw();

@@ -3,6 +3,8 @@
 use crate::sizing::Rect;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow,
 };
@@ -62,4 +64,29 @@ pub fn confirm(title: &str, question: &str) -> bool {
         )
     };
     answer == IDYES
+}
+
+/// Text on the clipboard, if any.
+pub fn clipboard_text() -> Option<String> {
+    // Standard clipboard format number for UTF-16 text.
+    const CF_UNICODETEXT: u32 = 13;
+    // SAFETY: the clipboard is opened and closed around the read; the locked memory is a
+    // NUL-terminated UTF-16 string owned by the clipboard and is only read while locked.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return None;
+        }
+        let mut text = None;
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        if !handle.is_null() {
+            let ptr = GlobalLock(handle).cast::<u16>();
+            if !ptr.is_null() {
+                let len = (0..).take_while(|&i| *ptr.add(i) != 0).count();
+                text = Some(String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len)));
+                GlobalUnlock(handle);
+            }
+        }
+        CloseClipboard();
+        text
+    }
 }

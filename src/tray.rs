@@ -4,7 +4,9 @@ use crate::icon_art;
 use std::collections::HashMap;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
-use windows_sys::Win32::UI::Shell::{NIF_INFO, NIIF_WARNING, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW};
+use windows_sys::Win32::UI::Shell::{
+    NIF_INFO, NIIF_INFO, NIIF_NOSOUND, NIIF_WARNING, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
 
 /// Timer interval choices offered in the menu, in seconds.
 pub const INTERVAL_PRESETS: &[(u64, &str)] = &[(10, "10 seconds"), (30, "30 seconds"), (60, "1 minute"), (300, "5 minutes")];
@@ -12,6 +14,9 @@ pub const INTERVAL_PRESETS: &[(u64, &str)] = &[(10, "10 seconds"), (30, "30 seco
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     NewWindow,
+    /// Overwrite the current layout (the one last loaded or saved) without asking.
+    SaveCurrent(String),
+    /// Ask for a name, then save.
     SaveLayout,
     LoadLayout(String),
     ToggleStartup(String),
@@ -22,10 +27,21 @@ pub enum Action {
 }
 
 /// What the menu shows; the menu is rebuilt whenever this changes.
-pub struct MenuState<'a> {
-    pub layouts: &'a [String],
-    pub startup_layout: Option<&'a str>,
+pub struct MenuState {
+    pub layouts: Vec<String>,
+    pub startup_layout: Option<String>,
+    /// The layout last loaded or saved, which "Save" updates.
+    pub current_layout: Option<String>,
     pub interval_secs: u64,
+}
+
+/// How a balloon notification is presented.
+#[derive(Clone, Copy)]
+pub enum Notice {
+    /// A quiet confirmation.
+    Info,
+    /// Something went wrong or is missing.
+    Warning,
 }
 
 pub struct Tray {
@@ -57,14 +73,17 @@ impl Tray {
     }
 
     /// Shows a balloon notification from the tray icon.
-    pub fn notify(&self, title: &str, message: &str) {
+    pub fn notify(&self, notice: Notice, title: &str, message: &str) {
         // SAFETY: NOTIFYICONDATAW is plain data; the HWND belongs to the live tray icon.
         unsafe {
             let mut data: NOTIFYICONDATAW = std::mem::zeroed();
             data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
             data.hWnd = self.icon.window_handle();
             data.uFlags = NIF_INFO;
-            data.dwInfoFlags = NIIF_WARNING;
+            data.dwInfoFlags = match notice {
+                Notice::Info => NIIF_INFO | NIIF_NOSOUND,
+                Notice::Warning => NIIF_WARNING,
+            };
             copy_wide(&mut data.szInfoTitle, title);
             copy_wide(&mut data.szInfo, message);
             // tray-icon doesn't expose the icon's numeric id, only its window. The window
@@ -107,8 +126,8 @@ fn build_menu(state: &MenuState) -> (Menu, HashMap<MenuId, Action>) {
     if state.layouts.is_empty() {
         let _ = layouts.append(&MenuItem::new("(none saved)", false, None));
     }
-    for name in state.layouts {
-        let is_startup = state.startup_layout == Some(name.as_str());
+    for name in &state.layouts {
+        let is_startup = state.startup_layout.as_deref() == Some(name.as_str());
         let label = if is_startup { format!("{name}  (startup)") } else { name.clone() };
         let sub = Submenu::new(label, true);
         let _ = sub.append(&item(a, "Load", Action::LoadLayout(name.clone())));
@@ -126,7 +145,16 @@ fn build_menu(state: &MenuState) -> (Menu, HashMap<MenuId, Action>) {
     let menu = Menu::new();
     let _ = menu.append(&item(a, "New window", Action::NewWindow));
     let _ = menu.append(&PredefinedMenuItem::separator());
-    let _ = menu.append(&item(a, "Save layout…", Action::SaveLayout));
+    match &state.current_layout {
+        Some(current) => {
+            let label = format!("Save \u{201c}{current}\u{201d}");
+            let _ = menu.append(&item(a, &label, Action::SaveCurrent(current.clone())));
+            let _ = menu.append(&item(a, "Save layout as…", Action::SaveLayout));
+        }
+        None => {
+            let _ = menu.append(&item(a, "Save layout…", Action::SaveLayout));
+        }
+    }
     let _ = menu.append(&layouts);
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&interval);

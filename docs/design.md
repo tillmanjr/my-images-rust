@@ -113,9 +113,14 @@ Fixes and changes:
 The app's home; left or right click opens the menu:
 
 - New window (next to the most recently focused window)
-- Save layout… opens a small window asking for a name. "Layout N" is suggested and
-  selected. A matching name is flagged as replacing that layout. Enter saves, Esc
-  cancels.
+- Save "Name" updates the current layout (the one last loaded, saved, or opened at
+  startup) without asking, and confirms with a quiet balloon. It is shown only when
+  there is a current layout.
+- Save layout as… (or Save layout… when there is no current layout) opens a small
+  window asking for a name. The current layout's name, or "Layout N", is suggested and
+  selected. A matching name is flagged as replacing that layout. Ctrl+V or
+  Shift+Insert pastes (line breaks become spaces), Ctrl+A selects all, Enter saves,
+  Esc cancels.
 - Layouts ▸ one submenu per saved layout: Load, Load at startup (a check mark; the
   startup layout is also labeled "(startup)"), Delete… (asks Yes/No first)
 - Interval ▸ the presets, with the current one checked; changing it restarts the
