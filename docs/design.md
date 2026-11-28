@@ -48,6 +48,11 @@ Fixes and changes:
 - **Memory:** only the images currently on screen are decoded and held in memory, each
   freed when its window moves on. 1.1.2 kept every image loaded and leaked a copy on
   every move.
+- **Background decoding:** images are decoded on a small pool of worker threads (up to
+  4), so large photos never stall the windows. A window keeps showing its image until
+  the next one is ready. Rapid clicks continue from the image already on its way, and
+  only a window's newest request is used. A new window appears once its first image is
+  decoded.
 - **Font:** Microsoft Sans Serif, regular, 9.75 pt (Segoe UI if it is missing). 1.1.2's
   code asked for Monospac821 BT Bold, but that font isn't installed, so WinForms
   silently showed Microsoft Sans Serif in a simulated bold. The proportional look is

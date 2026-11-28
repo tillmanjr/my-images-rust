@@ -63,6 +63,10 @@ impl Library {
         (0..n).map(move |k| self.files[(start + k) % n].as_path())
     }
 
+    pub fn contains(&self, path: &Path) -> bool {
+        self.index_of(path).is_ok()
+    }
+
     fn index_of(&self, path: &Path) -> Result<usize, usize> {
         self.files.binary_search_by(|p| compare_paths(p, path))
     }

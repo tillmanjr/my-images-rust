@@ -1,10 +1,10 @@
 //! The application: owns the image library, the frames, and the event loop handlers.
 
-use crate::frame::Frame;
+use crate::decoder::{Decoded, Decoder};
+use crate::frame::{Frame, Pending};
 use crate::header::TextEngine;
 use crate::layouts::{Layout, LayoutStore, LayoutWindow, suggested_name};
 use crate::library::Library;
-use crate::picture::Picture;
 use crate::platform;
 use crate::prompt::{Prompt, PromptResult};
 use crate::settings::{DEFAULT_BOX, Settings, SettingsFile, WindowPlacement};
@@ -23,9 +23,10 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::platform::windows::WindowAttributesExtWindows;
 use winit::window::{WindowId, WindowLevel};
 
-#[derive(Debug)]
 pub enum UserEvent {
     ImagesChanged,
+    /// A background decode finished.
+    Decoded(Decoded<WindowId>),
     Menu(tray_icon::menu::MenuId),
     /// Another launch for the same folder asked this copy to come forward.
     Activate,
@@ -54,6 +55,7 @@ pub struct App {
     watching_images: bool,
     rescan_at: Option<Instant>,
     started: bool,
+    decoder: Decoder<WindowId>,
     layouts: LayoutStore,
     tray: Option<Tray>,
     prompt: Option<Prompt>,
@@ -78,6 +80,10 @@ impl App {
         let settings = settings_file.load();
         let library = Library::new(home.join("images"));
         let layouts = LayoutStore::new(&home);
+        let decoder_proxy = std::sync::Mutex::new(proxy.clone());
+        let decoder = Decoder::new(move |decoded| {
+            let _ = decoder_proxy.lock().expect("proxy lock").send_event(UserEvent::Decoded(decoded));
+        });
         Self {
             home,
             settings_file,
@@ -93,6 +99,7 @@ impl App {
             watching_images: false,
             rescan_at: None,
             started: false,
+            decoder,
             layouts,
             tray: None,
             prompt: None,
@@ -153,54 +160,33 @@ impl App {
         let mut frame = Frame::new(window, surface, bounds);
         frame.paused = paused;
         frame.due = (!paused).then(|| Instant::now() + self.interval());
+        frame.message = self.no_images_message();
+        self.frames.insert(id, frame);
+
         // The placement's own image if it is still there; otherwise the next one after it.
+        // The window stays hidden until its image has been decoded.
         let wanted_name = placement.and_then(|p| p.image);
         let wanted = wanted_name.as_ref().map(|name| self.library.dir().join(name));
-        let exact = wanted.as_deref().and_then(|path| self.load_exact(path));
-        let missing = if exact.is_none() { wanted_name } else { None };
-        let picture = match exact {
-            Some(picture) => Some(picture),
-            None => self.pick_picture(Some(id), wanted.as_deref().or(after.as_deref()), Step::NextUnshown),
-        };
-        frame.picture = picture;
-        frame.message = self.no_images_message();
-        frame.refit(&mut self.text);
-        frame.window.set_visible(true);
-        self.frames.insert(id, frame);
+        let found = wanted.clone().filter(|path| self.library.contains(path));
+        let missing = if wanted.is_some() && found.is_none() { wanted_name } else { None };
+        self.request_picture(id, wanted.as_deref().or(after.as_deref()), Step::NextUnshown, found);
         missing
-    }
-
-    fn load_exact(&mut self, path: &Path) -> Option<Picture> {
-        if self.failed.contains(path) || !path.is_file() {
-            return None;
-        }
-        match Picture::load(path, self.max_image.0, self.max_image.1) {
-            Ok(picture) => Some(picture),
-            Err(e) => {
-                eprintln!("Could not load {}: {e}", path.display());
-                self.failed.insert(path.to_path_buf());
-                None
-            }
-        }
     }
 
     fn no_images_message(&self) -> String {
         format!("No images found in {}", self.library.dir().display())
     }
 
-    /// Chooses and decodes the image a frame moves to from `current`, skipping files
-    /// that fail to decode. `None` if nothing in the library can be shown.
-    fn pick_picture(&mut self, frame: Option<WindowId>, current: Option<&Path>, step: Step) -> Option<Picture> {
+    /// The images a frame could move to from `current`, best first. Files that failed to
+    /// decode are left out.
+    fn candidates(&self, frame: WindowId, current: Option<&Path>, step: Step) -> Vec<PathBuf> {
         let candidates: Vec<PathBuf> = match step {
             Step::Next => self.library.cycle_from(current).map(Path::to_path_buf).collect(),
             Step::Previous => self.library.cycle_back_from(current).map(Path::to_path_buf).collect(),
             Step::NextUnshown => {
-                let shown: HashSet<&Path> = self
-                    .frames
-                    .iter()
-                    .filter(|(id, _)| Some(**id) != frame)
-                    .filter_map(|(_, f)| f.current_path())
-                    .collect();
+                // Other windows' images, counting ones still being decoded.
+                let shown: HashSet<&Path> =
+                    self.frames.iter().filter(|(id, _)| **id != frame).filter_map(|(_, f)| f.heading_to()).collect();
                 let all: Vec<&Path> = self.library.cycle_from(current).collect();
                 // Unshown images first; if every image is on screen, the plain next one.
                 all.iter()
@@ -211,38 +197,66 @@ impl App {
             }
         };
 
-        for path in candidates {
-            if self.failed.contains(&path) {
-                continue;
-            }
-            match Picture::load(&path, self.max_image.0, self.max_image.1) {
-                Ok(picture) => return Some(picture),
-                Err(e) => {
-                    eprintln!("Could not load {}: {e}", path.display());
-                    self.failed.insert(path);
-                }
-            }
+        let mut seen = HashSet::new();
+        candidates.into_iter().filter(|p| !self.failed.contains(p) && seen.insert(p.clone())).collect()
+    }
+
+    /// Starts decoding the image a frame moves to, in the background. The frame keeps
+    /// showing its current image until the new one is ready (see `picture_ready`).
+    /// `first`, if given, is tried before the usual candidates.
+    fn request_picture(&mut self, id: WindowId, current: Option<&Path>, step: Step, first: Option<PathBuf>) {
+        let mut candidates = self.candidates(id, current, step);
+        if let Some(first) = first {
+            candidates.retain(|p| *p != first);
+            candidates.insert(0, first);
         }
-        None
+        if candidates.is_empty() {
+            // Nothing to decode: show the window as it is (e.g. "No images found").
+            if let Some(frame) = self.frames.get_mut(&id) {
+                frame.pending = None;
+                frame.refit(&mut self.text);
+                frame.show();
+            }
+            return;
+        }
+        let target = candidates.first().cloned();
+        self.decoder.request(id, candidates, self.max_image);
+        if let Some(frame) = self.frames.get_mut(&id) {
+            frame.pending = Some(Pending { target });
+        }
+    }
+
+    /// A background decode finished: show the new image.
+    fn picture_ready(&mut self, decoded: Decoded<WindowId>) {
+        if !self.decoder.is_current(decoded.key, decoded.generation) {
+            return;
+        }
+        self.failed.extend(decoded.failed);
+        let Some(frame) = self.frames.get_mut(&decoded.key) else { return };
+        frame.pending = None;
+        if let Some(picture) = decoded.picture {
+            // The previous picture is dropped here, freeing its memory.
+            frame.picture = Some(picture);
+        }
+        frame.refit(&mut self.text);
+        frame.show();
+        self.remember(decoded.key);
     }
 
     /// Moves a frame to another image and restarts its countdown.
     fn step(&mut self, id: WindowId, step: Step) {
-        let Some(current) = self.frames.get(&id).map(|f| f.current_path().map(Path::to_path_buf)) else {
+        // Rapid clicks step on from the image already on its way, not the one on screen.
+        let Some(current) = self.frames.get(&id).map(|f| f.heading_to().map(Path::to_path_buf)) else {
             return;
         };
-        let next = self.pick_picture(Some(id), current.as_deref(), step);
+        self.request_picture(id, current.as_deref(), step, None);
         let interval = self.interval();
-        let Some(frame) = self.frames.get_mut(&id) else { return };
-        if let Some(picture) = next {
-            // The previous picture is dropped here, freeing its memory.
-            frame.picture = Some(picture);
-            frame.refit(&mut self.text);
-        }
-        if !frame.paused && !frame.ctrl_mode {
+        if let Some(frame) = self.frames.get_mut(&id)
+            && !frame.paused
+            && !frame.ctrl_mode
+        {
             frame.due = Some(Instant::now() + interval);
         }
-        self.remember(id);
     }
 
     fn toggle_paused(&mut self, id: WindowId) {
@@ -254,6 +268,7 @@ impl App {
     }
 
     fn close_frame(&mut self, event_loop: &ActiveEventLoop, id: WindowId) {
+        self.decoder.cancel(id);
         if let Some(frame) = self.frames.remove(&id) {
             self.settings.last_window = Some(frame.placement());
         }
@@ -346,15 +361,14 @@ impl App {
 
         // Frames with nothing to show pick up newly available images. Frames whose image
         // was deleted keep showing it until they move on.
-        let empty: Vec<WindowId> =
-            self.frames.iter().filter(|(_, f)| f.picture.is_none()).map(|(id, _)| *id).collect();
+        let empty: Vec<WindowId> = self
+            .frames
+            .iter()
+            .filter(|(_, f)| f.picture.is_none() && f.pending.is_none())
+            .map(|(id, _)| *id)
+            .collect();
         for id in empty {
-            if let Some(picture) = self.pick_picture(Some(id), None, Step::NextUnshown)
-                && let Some(frame) = self.frames.get_mut(&id)
-            {
-                frame.picture = Some(picture);
-                frame.refit(&mut self.text);
-            }
+            self.request_picture(id, None, Step::NextUnshown, None);
         }
         let message = self.no_images_message();
         for frame in self.frames.values_mut() {
@@ -405,6 +419,7 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::ImagesChanged => self.rescan_at = Some(Instant::now() + RESCAN_DELAY),
+            UserEvent::Decoded(decoded) => self.picture_ready(decoded),
             UserEvent::Activate => self.menu_action(event_loop, Action::BringToFront),
             UserEvent::Menu(id) => {
                 if let Some(action) = self.tray.as_ref().and_then(|t| t.action(&id)) {
@@ -679,6 +694,9 @@ impl App {
 
         // Close the current windows first, so the layout's images are not skipped as
         // duplicates of what is on screen now.
+        for id in self.frames.keys() {
+            self.decoder.cancel(*id);
+        }
         self.frames.clear();
         self.last_focused = None;
         let missing: Vec<String> = layout

@@ -8,7 +8,7 @@ use crate::sizing::{self, Rect, Size};
 use crate::title::title_from_path;
 use softbuffer::Surface;
 use std::num::NonZeroU32;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
@@ -21,10 +21,20 @@ const MIN_BOX: f64 = 200.0;
 /// How close to an edge (logical px) a Ctrl-mode drag resizes instead of moving.
 const RESIZE_GRIP: f64 = 8.0;
 
+/// An image being decoded for a frame.
+pub struct Pending {
+    /// The first candidate; usually the image that will be shown.
+    pub target: Option<PathBuf>,
+}
+
 pub struct Frame {
     pub window: Rc<Window>,
     surface: Surface<OwnedDisplayHandle, Rc<Window>>,
     pub picture: Option<Picture>,
+    pub pending: Option<Pending>,
+    /// Whether the window has been made visible; it stays hidden until its first image
+    /// is ready.
+    visible: bool,
     /// Shown when there is no picture, e.g. "No images found in …".
     pub message: String,
     pub paused: bool,
@@ -46,6 +56,8 @@ impl Frame {
             window,
             surface,
             picture: None,
+            pending: None,
+            visible: false,
             message: String::new(),
             paused: false,
             due: None,
@@ -59,6 +71,21 @@ impl Frame {
 
     pub fn current_path(&self) -> Option<&Path> {
         self.picture.as_ref().map(|p| p.path.as_path())
+    }
+
+    /// The image this frame is showing, or about to show once decoding finishes.
+    pub fn heading_to(&self) -> Option<&Path> {
+        match &self.pending {
+            Some(Pending { target: Some(target) }) => Some(target),
+            _ => self.current_path(),
+        }
+    }
+
+    pub fn show(&mut self) {
+        if !self.visible {
+            self.visible = true;
+            self.window.set_visible(true);
+        }
     }
 
     pub fn title(&self) -> String {
