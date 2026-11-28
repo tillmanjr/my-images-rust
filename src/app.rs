@@ -6,7 +6,7 @@ use crate::header::TextEngine;
 use crate::layouts::{Layout, LayoutStore, LayoutWindow, suggested_name};
 use crate::library::Library;
 use crate::platform;
-use crate::prompt::{Prompt, PromptResult};
+use crate::prompt::{Prompt, PromptKind, PromptResult};
 use crate::settings::{DEFAULT_BOX, Settings, SettingsFile, WindowPlacement};
 use crate::sizing::{self, Rect, Size};
 use crate::tray::{Action, MenuState, Notice, Tray};
@@ -641,7 +641,8 @@ impl App {
                 }
             }
             Action::SaveCurrent(name) => self.save_layout(&name),
-            Action::SaveLayout => self.open_prompt(event_loop),
+            Action::SaveLayout => self.open_prompt(event_loop, PromptKind::Save),
+            Action::RenameLayout(name) => self.open_prompt(event_loop, PromptKind::Rename { from: name }),
             Action::LoadLayout(name) => {
                 self.load_layout(event_loop, &name);
             }
@@ -726,16 +727,19 @@ impl App {
         true
     }
 
-    fn open_prompt(&mut self, event_loop: &ActiveEventLoop) {
+    fn open_prompt(&mut self, event_loop: &ActiveEventLoop, kind: PromptKind) {
         if let Some(prompt) = &self.prompt {
             prompt.window.focus_window();
             return;
         }
         let Some(context) = &self.context else { return };
         let existing = self.layouts.names();
-        // "Save layout as…" starts from the current layout's name, if there is one.
-        let suggestion = self.current_layout.clone().unwrap_or_else(|| suggested_name(&existing));
-        match Prompt::open(event_loop, context, suggestion, existing) {
+        let suggestion = match &kind {
+            // "Save layout as…" starts from the current layout's name, if there is one.
+            PromptKind::Save => self.current_layout.clone().unwrap_or_else(|| suggested_name(&existing)),
+            PromptKind::Rename { from } => from.clone(),
+        };
+        match Prompt::open(event_loop, context, kind, suggestion, existing) {
             Ok(prompt) => self.prompt = Some(prompt),
             Err(e) => eprintln!("Could not open the save window: {e}"),
         }
@@ -751,12 +755,32 @@ impl App {
                 PromptResult::Pending => {}
                 PromptResult::Cancel => self.prompt = None,
                 PromptResult::Submit(name) => {
-                    self.prompt = None;
-                    self.save_layout(&name);
+                    let kind = self.prompt.take().map(|p| p.kind);
+                    match kind {
+                        Some(PromptKind::Save) => self.save_layout(&name),
+                        Some(PromptKind::Rename { from }) => self.rename_layout(&from, &name),
+                        None => {}
+                    }
                 }
             },
             _ => {}
         }
+    }
+
+    fn rename_layout(&mut self, from: &str, to: &str) {
+        if let Err(e) = self.layouts.rename(from, to) {
+            self.notify("Could not rename the layout", &e);
+            return;
+        }
+        if self.settings.startup_layout.as_deref() == Some(from) {
+            self.settings.startup_layout = Some(to.to_string());
+            self.settings_file.save(&self.settings);
+        }
+        if self.current_layout.as_deref() == Some(from) {
+            self.current_layout = Some(to.to_string());
+        }
+        self.rebuild_tray_menu();
+        self.notify_as(Notice::Info, "Layout renamed", &format!("\u{201c}{from}\u{201d} is now \u{201c}{to}\u{201d}"));
     }
 
     fn save_layout(&mut self, name: &str) {

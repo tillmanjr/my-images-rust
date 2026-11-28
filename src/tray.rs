@@ -19,6 +19,7 @@ pub enum Action {
     /// Ask for a name, then save.
     SaveLayout,
     LoadLayout(String),
+    RenameLayout(String),
     ToggleStartup(String),
     DeleteLayout(String),
     SetInterval(u64),
@@ -131,6 +132,7 @@ fn build_menu(state: &MenuState) -> (Menu, HashMap<MenuId, Action>) {
         let label = if is_startup { format!("{name}  (startup)") } else { name.clone() };
         let sub = Submenu::new(label, true);
         let _ = sub.append(&item(a, "Load", Action::LoadLayout(name.clone())));
+        let _ = sub.append(&item(a, "Rename…", Action::RenameLayout(name.clone())));
         let _ = sub.append(&check(a, "Load at startup", is_startup, Action::ToggleStartup(name.clone())));
         let _ = sub.append(&PredefinedMenuItem::separator());
         let _ = sub.append(&item(a, "Delete…", Action::DeleteLayout(name.clone())));

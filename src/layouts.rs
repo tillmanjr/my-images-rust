@@ -56,6 +56,16 @@ impl LayoutStore {
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// Renames a layout. Refuses to replace a different layout already named `to`; a
+    /// change of case only is allowed.
+    pub fn rename(&self, from: &str, to: &str) -> Result<(), String> {
+        if !from.eq_ignore_ascii_case(to) && self.names().iter().any(|n| n.eq_ignore_ascii_case(to)) {
+            return Err(format!("A layout named \u{201c}{to}\u{201d} already exists"));
+        }
+        let (src, dst) = (self.path(from), self.path(to));
+        std::fs::rename(&src, &dst).map_err(|e| format!("{}: {e}", src.display()))
+    }
+
     pub fn delete(&self, name: &str) -> Result<(), String> {
         let path = self.path(name);
         std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))
@@ -121,6 +131,12 @@ mod tests {
         assert_eq!(store.load("Desk 9").unwrap(), layout);
         store.delete("Desk 9").unwrap();
         assert_eq!(store.names(), ["Desk 10"]);
+        store.save("Evening", &layout).unwrap();
+        assert!(store.rename("Evening", "desk 10").is_err(), "must not overwrite another layout");
+        store.rename("Evening", "Night").unwrap();
+        store.rename("Night", "NIGHT").unwrap();
+        assert_eq!(store.names(), ["Desk 10", "NIGHT"]);
+        assert_eq!(store.load("NIGHT").unwrap(), layout);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1,4 +1,4 @@
-//! The small "Save layout" window that asks for a layout name.
+//! The small window that asks for a layout name, when saving or renaming a layout.
 
 use crate::frame::BACKGROUND;
 use crate::header::{ANTIQUE_WHITE, GRAY, TextEngine};
@@ -26,6 +26,11 @@ const FIELD_BG: [u8; 3] = [52, 52, 52];
 const FIELD_BORDER: [u8; 3] = [110, 110, 110];
 const SELECTION: [u8; 3] = [60, 84, 120];
 
+pub enum PromptKind {
+    Save,
+    Rename { from: String },
+}
+
 pub enum PromptResult {
     Pending,
     Submit(String),
@@ -34,6 +39,7 @@ pub enum PromptResult {
 
 pub struct Prompt {
     pub window: Rc<Window>,
+    pub kind: PromptKind,
     surface: Surface<OwnedDisplayHandle, Rc<Window>>,
     value: String,
     /// The suggested name is selected: the first character typed replaces it.
@@ -46,11 +52,16 @@ impl Prompt {
     pub fn open(
         event_loop: &ActiveEventLoop,
         context: &softbuffer::Context<OwnedDisplayHandle>,
+        kind: PromptKind,
         suggestion: String,
         existing: Vec<String>,
     ) -> Result<Self, String> {
+        let title = match kind {
+            PromptKind::Save => "Save layout",
+            PromptKind::Rename { .. } => "Rename layout",
+        };
         let mut attrs = Window::default_attributes()
-            .with_title("Save layout")
+            .with_title(title)
             .with_inner_size(LogicalSize::new(WIDTH, HEIGHT))
             .with_resizable(false)
             .with_enabled_buttons(WindowButtons::CLOSE)
@@ -68,7 +79,15 @@ impl Prompt {
         let window = Rc::new(event_loop.create_window(attrs).map_err(|e| e.to_string())?);
         let surface = Surface::new(context, window.clone()).map_err(|e| e.to_string())?;
         window.focus_window();
-        Ok(Self { window, surface, value: suggestion, selected: true, existing, modifiers: ModifiersState::empty() })
+        Ok(Self {
+            window,
+            kind,
+            surface,
+            value: suggestion,
+            selected: true,
+            existing,
+            modifiers: ModifiersState::empty(),
+        })
     }
 
     pub fn set_modifiers(&mut self, modifiers: ModifiersState) {
@@ -121,7 +140,7 @@ impl Prompt {
         }
         match &event.logical_key {
             Key::Named(NamedKey::Enter) => {
-                return match clean_name(&self.value) {
+                return match self.evaluate().0 {
                     Some(name) => PromptResult::Submit(name),
                     None => PromptResult::Pending,
                 };
@@ -147,13 +166,29 @@ impl Prompt {
         PromptResult::Pending
     }
 
-    fn hint(&self) -> String {
-        match clean_name(&self.value) {
-            None => "Type a name for this layout".into(),
-            Some(name) if self.existing.iter().any(|e| e.eq_ignore_ascii_case(&name)) => {
-                format!("Replaces the saved layout \u{201c}{name}\u{201d}")
+    /// The name Enter would submit (if any is acceptable), and the hint shown under the field.
+    fn evaluate(&self) -> (Option<String>, String) {
+        let name = clean_name(&self.value);
+        let taken = |name: &str| self.existing.iter().find(|e| e.eq_ignore_ascii_case(name));
+        match (&self.kind, name) {
+            (PromptKind::Save, None) => (None, "Type a name for this layout".into()),
+            (PromptKind::Save, Some(name)) => {
+                let hint = match taken(&name) {
+                    Some(existing) => format!("Replaces the saved layout \u{201c}{existing}\u{201d}"),
+                    None => "Enter to save, Esc to cancel".into(),
+                };
+                (Some(name), hint)
             }
-            Some(_) => "Enter to save, Esc to cancel".into(),
+            (PromptKind::Rename { .. }, None) => (None, "Type a new name".into()),
+            (PromptKind::Rename { from }, Some(name)) if name == *from => (None, "Type a new name".into()),
+            (PromptKind::Rename { from }, Some(name)) => match taken(&name) {
+                // Renaming onto another layout would overwrite it, so it isn't allowed.
+                // A change of case only (same layout) is fine.
+                Some(existing) if !existing.eq_ignore_ascii_case(from) => {
+                    (None, format!("\u{201c}{existing}\u{201d} already exists"))
+                }
+                _ => (Some(name), "Enter to rename, Esc to cancel".into()),
+            },
         }
     }
 
@@ -164,7 +199,11 @@ impl Prompt {
         };
         let scale = self.window.scale_factor();
         let px = |v: f64| (v * scale).round() as i32;
-        let hint = self.hint();
+        let hint = self.evaluate().1;
+        let label = match &self.kind {
+            PromptKind::Save => "Layout name:".to_string(),
+            PromptKind::Rename { from } => format!("New name for \u{201c}{from}\u{201d}:"),
+        };
         let text_w = text.line_width(&self.value, scale);
         let line_h = TextEngine::line_height_px(scale);
 
@@ -175,7 +214,7 @@ impl Prompt {
         let stride = size.width;
         buffer.fill(rgb(BACKGROUND));
 
-        text.draw_at(&mut buffer, stride, "Layout name:", (px(PAD), px(14.0)), None, scale, ANTIQUE_WHITE);
+        text.draw_at(&mut buffer, stride, &label, (px(PAD), px(14.0)), None, scale, ANTIQUE_WHITE);
 
         let field = (px(PAD), px(FIELD_TOP), size.width as i32 - 2 * px(PAD), px(FIELD_HEIGHT));
         fill_rect(&mut buffer, stride, field, FIELD_BORDER);

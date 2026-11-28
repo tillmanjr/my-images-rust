@@ -122,8 +122,10 @@ The app's home; left or right click opens the menu:
   selected. A matching name is flagged as replacing that layout. Ctrl+V or
   Shift+Insert pastes (line breaks become spaces), Ctrl+A selects all, Enter saves,
   Esc cancels.
-- Layouts ▸ one submenu per saved layout: Load, Load at startup (a check mark; the
-  startup layout is also labeled "(startup)"), Delete… (asks Yes/No first)
+- Layouts ▸ one submenu per saved layout: Load, Rename… (the name prompt; renaming onto
+  another layout's name is refused, and the startup and current layout follow the new
+  name), Load at startup (a check mark; the startup layout is also labeled
+  "(startup)"), Delete… (asks Yes/No first)
 - Interval ▸ the presets, with the current one checked; changing it restarts the
   running windows' countdowns
 - Bring all windows to front (also pulls them back inside their monitor)
