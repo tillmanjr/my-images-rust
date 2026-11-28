@@ -14,7 +14,8 @@ single app with many windows, and adds saving and loading of those arrangements
 
 No original C# source survives. The behavioral reference is the decompiled 1.1.2
 build in `cSharpReference/MyImagesExt-1.1.2-decompiled/` (`MyImages.cs` holds all the
-behavior). `cSharpReference/MyImages/` is the build in daily use. Approach: **match
+behavior). `cSharpReference/MyImages/` is the build in daily use. The whole
+`cSharpReference/` folder is kept locally only, not in the repository. Approach: **match
 1.1.2 first, with its quirks fixed, then extend.**
 
 ## Image window (one "frame")
