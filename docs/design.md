@@ -1,0 +1,154 @@
+# MyImages (Rust) — Design Note
+
+Status: agreed 2026-11-28. Replaces the C# WinForms app `MyImagesExt` 1.1.2.
+
+## Purpose
+
+A small, always-on-top picture-frame slideshow, rebuilt from scratch in Rust. Today
+6–10 copies of the C# app run at once, sharing one `images\` folder, each showing a
+different image at its own size and position, mostly paused. The rewrite makes that a
+single app with many windows, and adds saving and loading of those arrangements
+("layouts").
+
+## Reference baseline
+
+No original C# source survives. The behavioral reference is the decompiled 1.1.2
+build in `cSharpReference/MyImagesExt-1.1.2-decompiled/` (`MyImages.cs` holds all the
+behavior). `cSharpReference/MyImages/` is the build in daily use. Approach: **match
+1.1.2 first, with its quirks fixed, then extend.**
+
+## Image window (one "frame")
+
+Kept from 1.1.2:
+
+- Borderless, always on top, dark background `rgb(32,32,32)`.
+- A title area at the top shows a cleaned-up file name: the extension is dropped, `-`
+  becomes a space, a space goes before each capital letter, and double spaces are
+  collapsed. Long names wrap onto more lines.
+- Mouse on the image: **left** = next, **right** = previous, **middle** = pause/resume.
+- **Double-click the title** closes this window.
+- **Hold Ctrl** shows a resizable border so the window can be moved and resized; the
+  timer is held while the border is shown.
+
+Fixes and changes:
+
+- **Title color** is always AntiqueWhite, including at startup. Paused dims it to
+  Gray; resuming restores AntiqueWhite.
+- **Resume restarts** the countdown from the full interval. Manual next/previous also
+  restarts it, as in 1.1.2.
+- **Ctrl mode** ends only when Ctrl is released. In 1.1.2 releasing any key ended it.
+- **Close button:** a small × at the right end of the title area, shown while the
+  mouse is over the window. It closes only that window.
+- **Title wrapping** measures the real wrapped height of the text, breaking at word
+  boundaries, using the font's actual line height. 1.1.2 used fixed 22 px steps plus
+  floor-based math, which left extra blank lines.
+- **Memory:** only the images currently on screen are decoded and held in memory, each
+  freed when its window moves on. 1.1.2 kept every image loaded and leaked a copy on
+  every move.
+- **Font:** Monospac821 BT Bold 9.75 pt if installed, otherwise Consolas Bold. The font
+  is not bundled. (It is not installed on the dev machine as of 2026-11-28, so 1.1.2
+  falls back to a default font there too.)
+- **Title cleanup:** 1.1.2 put a space before *any* character that isn't a lowercase
+  letter, so `IMG_0650` became "I M G _ 0 6 5 0". The new rules: `_` also becomes a
+  space, and spaces go only at lower→Upper boundaries and at the end of an acronym
+  (`IMG_0650` → "IMG 0650", `HTMLFile` → "HTML File"). The title is the name before
+  the *last* dot (1.1.2 used the first).
+- **Photo orientation:** EXIF orientation is applied, so phone photos stand upright.
+  1.1.2 ignored it.
+
+### Sizing
+
+- Each window has a **bounding box**: the largest size it may take, set by resizing in
+  Ctrl mode. The initial default is 400×400 logical px.
+- For each image, the window (title area plus image) takes the largest size that fits
+  inside the box while the image area keeps the image's exact aspect ratio. This applies
+  to portrait and landscape alike, and images may be scaled up.
+- When the window changes shape, the **corner nearest the screen edge stays put**: the
+  corner of the window closest to the nearest corner of its monitor's work area. The
+  window is kept inside the work area.
+- Per-monitor display scaling is respected, and a window moving between monitors
+  re-renders crisply.
+
+## Image library
+
+- Source: the `images\` folder **next to the exe**, with no subfolders. Formats: gif, jpg,
+  jpeg, png, bmp, tif, tiff, webp.
+- Order: file name, case-insensitive, with numbers compared as numbers (`img2` comes
+  before `img10`).
+- **Watched live:** added files join the cycle; renamed or deleted files leave it. A
+  window showing a deleted image keeps it until that window moves on.
+- An empty or missing folder never crashes the app. Windows show "No images found in
+  …" and pick up images as soon as any appear.
+- Unreadable files are skipped and logged.
+
+## Multiple windows
+
+- One process, many independent image windows. Each has its own current image,
+  bounding box, position, and paused state.
+- **Timer:** one global interval, chosen from presets in the tray menu (10 s, 30 s,
+  1 min, 5 min; default 30 s). Each running window keeps its own countdown.
+- **No duplicates on timer moves:** a timer move skips images showing in any other
+  window, paused ones included. If every image is already on screen, it takes the
+  plain next image. **Manual navigation ignores duplicates** and goes to the true
+  next or previous image.
+- **Ctrl+N** (on a focused window) opens a new window near the current one, with the
+  same bounding box, running, on the next image not already shown.
+- The windows have **no taskbar buttons** and are not in Alt+Tab.
+- Closing the **last** window quits the app.
+
+## Tray icon
+
+The app's home. Menu:
+
+- New window
+- Save layout… (asks for a name)
+- Load layout ▸ (the saved layouts; each can be loaded, set as the startup layout, or
+  deleted)
+- Interval ▸ (the presets)
+- Bring all windows to front
+- Quit
+
+## Layouts, settings, startup
+
+- All of the app's files live **next to the exe**, making it portable alongside
+  `images\`.
+  - `settings.toml`: interval, startup layout name, last-used window position and
+    bounding box.
+  - `layouts\<name>.toml`: one file per layout. For each window: image file name
+    (relative to `images\`), position, bounding box, paused.
+- **Startup:** if a startup layout is set, it's loaded. Otherwise one window opens at
+  the last-used position and bounding box, running, on the first image.
+- **Loading a layout** replaces the current windows. A window whose image is missing
+  still opens at its saved position and size, shows the next image in the list
+  instead, and keeps its saved paused state; a tray notification lists the missing
+  files.
+- Position memory beyond this is expected to grow with later extensions.
+
+## Technology
+
+- Rust; Windows is the target and the only platform built and tested. Nothing in the
+  stack rules out other platforms later.
+- `winit`: windows, events, borderless/topmost, off-taskbar, scaling. Platform-specific
+  window styles go through the raw window handle where winit falls short.
+- `softbuffer` + `fast_image_resize`: CPU drawing and high-quality scaling, with
+  rescaling only when the image or the window size changes.
+- `image`: decoding.
+- `cosmic-text`: finding installed fonts, title layout, and measuring wrapping.
+- `tray-icon`: tray icon and menu.
+- `notify`: watching the images folder.
+- `serde` + `toml`: settings and layouts.
+- No network ports are used.
+
+## Milestones
+
+1. **1.1.2 parity, with fixes** (done 2026-11-28): one window at startup, with all of
+   the image-window behavior, sizing, live folder watching, last-window settings, and
+   Ctrl+N with the timer skipping images already on screen.
+2. **Tray and layouts:** tray icon and menu, named layouts, startup layout, interval
+   presets, bring-all-to-front, and a missing-image notification.
+
+## Later / open
+
+- Further extensions beyond layouts are expected and may expand what is saved.
+- Possible later: staggered timers across running windows; a per-window interval; a
+  manager window for layouts.

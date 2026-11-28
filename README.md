@@ -1,0 +1,39 @@
+# MyImages (Rust)
+
+Always-on-top picture-frame slideshow for Windows, replacing the C# `MyImagesExt` 1.1.2.
+See [docs/design.md](docs/design.md) for the agreed behavior and roadmap.
+
+## Use
+
+Put `my-images.exe` in a folder with an `images\` folder next to it, and run it. Settings
+(`settings.toml`) are written next to the exe.
+
+| Action | Effect |
+|---|---|
+| Left click on image | Next image |
+| Right click on image | Previous image |
+| Middle click on image | Pause / resume (title dims to gray while paused) |
+| Double-click title, or the × shown on hover | Close this window |
+| Hold Ctrl | Border appears: move or resize; the new size becomes the window's size limit |
+| Ctrl+N | New window next to this one |
+
+The last window closing quits the app.
+
+## Build
+
+```
+cargo build --release
+cargo test
+```
+
+For development, `--home <dir>` uses another folder in place of the exe's folder:
+`cargo run -- --home D:\some\folder` (expects `D:\some\folder\images\`).
+
+## Ports
+
+None. This is a desktop app with no network services.
+
+## Status
+
+Milestone 1 (1.1.2 parity with fixes, structured for multiple windows) is in place.
+Not yet built: tray icon, layouts, interval presets, startup layout.

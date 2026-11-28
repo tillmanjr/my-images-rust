@@ -1,0 +1,46 @@
+//! The few Win32 calls winit does not cover.
+
+use crate::sizing::Rect;
+use std::time::Duration;
+use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use winit::window::Window;
+
+/// Work area (screen minus taskbar) of the monitor nearest to `r`, in physical pixels.
+pub fn work_area_near(r: Rect) -> Option<Rect> {
+    let rect = RECT { left: r.x, top: r.y, right: r.right(), bottom: r.bottom() };
+    // SAFETY: plain Win32 calls with valid pointers to stack values.
+    unsafe { monitor_work_area(MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST)) }
+}
+
+/// Work area of the monitor the window is mostly on.
+pub fn work_area_of(window: &Window) -> Option<Rect> {
+    let handle = window.window_handle().ok()?;
+    let RawWindowHandle::Win32(h) = handle.as_raw() else {
+        return None;
+    };
+    // SAFETY: the HWND belongs to a live winit window.
+    unsafe { monitor_work_area(MonitorFromWindow(h.hwnd.get() as _, MONITOR_DEFAULTTONEAREST)) }
+}
+
+unsafe fn monitor_work_area(monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> Option<Rect> {
+    if monitor.is_null() {
+        return None;
+    }
+    let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<MONITORINFO>() as u32;
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+        return None;
+    }
+    let w = info.rcWork;
+    Some(Rect { x: w.left, y: w.top, w: w.right - w.left, h: w.bottom - w.top })
+}
+
+pub fn double_click_time() -> Duration {
+    // SAFETY: no arguments, no side effects.
+    Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }))
+}

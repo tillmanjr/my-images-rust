@@ -1,0 +1,15 @@
+[package]
+name = "my-images"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cosmic-text = "0.19.0"
+fast_image_resize = "6.2.0"
+image = "0.25.10"
+notify = "9.0.0"
+serde = { version = "1.0.229", features = ["derive"] }
+softbuffer = "0.4.8"
+toml = "1.2.3"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse"] }
+winit = "0.30.13"

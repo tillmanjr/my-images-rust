@@ -1,0 +1,13 @@
+/target
+
+# Image folders are personal content, discovered at startup; never commit them.
+**/images/*
+
+# The app's own files, written next to the exe.
+settings.toml
+/layouts/
+
+# Old C# builds kept only for reference; the decompiled source is what's tracked.
+/cSharpReference/MyImages/
+/cSharpReference/MyImagesExt.release_1.2/
+/cSharpReference/MyImagesExt-1.1.2-decompiled/app.ico

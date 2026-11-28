@@ -1,0 +1,46 @@
+// No console window in release builds; debug builds keep it for log output.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod frame;
+mod header;
+mod library;
+mod picture;
+mod platform;
+mod settings;
+mod sizing;
+mod title;
+
+use std::path::PathBuf;
+use winit::event_loop::EventLoop;
+
+/// The folder holding `images\` and the app's own files: next to the exe, or the
+/// folder given with `--home <dir>` (handy during development).
+fn home_dir() -> PathBuf {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--home"
+            && let Some(dir) = args.next()
+        {
+            return PathBuf::from(dir);
+        }
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn main() {
+    let event_loop = match EventLoop::<app::UserEvent>::with_user_event().build() {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("Could not start: {e}");
+            return;
+        }
+    };
+    let mut app = app::App::new(home_dir(), event_loop.create_proxy());
+    if let Err(e) = event_loop.run_app(&mut app) {
+        eprintln!("Event loop ended with an error: {e}");
+    }
+}
