@@ -4,6 +4,7 @@
 mod app;
 mod frame;
 mod header;
+mod instance;
 mod layouts;
 mod library;
 mod picture;
@@ -35,6 +36,12 @@ fn home_dir() -> PathBuf {
 }
 
 fn main() {
+    let home = home_dir();
+    let activation = match instance::claim(&home) {
+        instance::Instance::First(activation) => activation,
+        instance::Instance::AlreadyRunning => return,
+    };
+
     let event_loop = match EventLoop::<app::UserEvent>::with_user_event().build() {
         Ok(l) => l,
         Err(e) => {
@@ -42,7 +49,11 @@ fn main() {
             return;
         }
     };
-    let mut app = app::App::new(home_dir(), event_loop.create_proxy());
+    let proxy = event_loop.create_proxy();
+    activation.watch(move || {
+        let _ = proxy.send_event(app::UserEvent::Activate);
+    });
+    let mut app = app::App::new(home, event_loop.create_proxy());
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("Event loop ended with an error: {e}");
     }

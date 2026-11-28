@@ -99,6 +99,9 @@ Fixes and changes:
   same bounding box, running, on the next image not already shown.
 - The windows have **no taskbar buttons** and are not in Alt+Tab.
 - Closing the **last** window quits the app.
+- **One copy per folder:** launching the exe again for the same home folder brings the
+  running copy's windows to the front instead of starting a second copy. A copy run
+  from a different folder is independent.
 
 ## Tray icon
 
@@ -128,7 +131,9 @@ Notifications (missing images, unreadable layouts) are tray balloons.
 - **Startup:** if a startup layout is set, it's loaded. Otherwise one window opens at
   the last-used position and bounding box, running, on the last-shown image (or the
   next one after it, if that file is gone). Saved when the window closes and on Ctrl
-  release.
+  release. The remembered window (most recently focused, or the only one) has its
+  placement saved whenever it changes, so a Windows shutdown with the app running
+  loses nothing.
 - **Loading a layout** replaces the current windows. A window whose image is missing
   still opens at its saved position and size, shows the next image in the list
   instead, and keeps its saved paused state; a tray notification lists the missing

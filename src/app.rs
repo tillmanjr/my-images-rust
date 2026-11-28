@@ -27,6 +27,8 @@ use winit::window::{WindowId, WindowLevel};
 pub enum UserEvent {
     ImagesChanged,
     Menu(tray_icon::menu::MenuId),
+    /// Another launch for the same folder asked this copy to come forward.
+    Activate,
 }
 
 /// Wait this long after the last folder change before rescanning, so a burst of
@@ -240,6 +242,7 @@ impl App {
         if !frame.paused && !frame.ctrl_mode {
             frame.due = Some(Instant::now() + interval);
         }
+        self.remember(id);
     }
 
     fn toggle_paused(&mut self, id: WindowId) {
@@ -259,9 +262,29 @@ impl App {
         }
     }
 
+    /// The window whose placement is remembered as the last-used one: the most recently
+    /// focused, or the only window if none has been focused.
+    fn remembered_frame(&self) -> Option<WindowId> {
+        let focused = self.last_focused.filter(|id| self.frames.contains_key(id));
+        focused.or_else(|| (self.frames.len() == 1).then(|| *self.frames.keys().next().expect("one frame")))
+    }
+
+    /// Saves the remembered window's placement whenever it changes, so nothing is lost if
+    /// Windows shuts down with the app still running.
+    fn remember(&mut self, id: WindowId) {
+        if self.remembered_frame() != Some(id) {
+            return;
+        }
+        let Some(placement) = self.frames.get(&id).map(Frame::placement) else { return };
+        if self.settings.last_window.as_ref() != Some(&placement) {
+            self.settings.last_window = Some(placement);
+            self.settings_file.save(&self.settings);
+        }
+    }
+
     fn quit(&mut self, event_loop: &ActiveEventLoop) {
-        let remembered = self.last_focused.and_then(|id| self.frames.get(&id)).or_else(|| self.frames.values().next());
-        if let Some(frame) = remembered {
+        let remembered = self.remembered_frame().or_else(|| self.frames.keys().next().copied());
+        if let Some(frame) = remembered.and_then(|id| self.frames.get(&id)) {
             self.settings.last_window = Some(frame.placement());
         }
         self.settings_file.save(&self.settings);
@@ -382,6 +405,7 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::ImagesChanged => self.rescan_at = Some(Instant::now() + RESCAN_DELAY),
+            UserEvent::Activate => self.menu_action(event_loop, Action::BringToFront),
             UserEvent::Menu(id) => {
                 if let Some(action) = self.tray.as_ref().and_then(|t| t.action(&id)) {
                     self.menu_action(event_loop, action);
@@ -424,11 +448,13 @@ impl ApplicationHandler<UserEvent> for App {
                     frame.enter_ctrl_mode();
                 } else if !ctrl && frame.ctrl_mode {
                     end_ctrl_mode(frame, &mut self.text, interval);
-                    self.settings.last_window = Some(frame.placement());
-                    self.settings_file.save(&self.settings);
+                    self.remember(id);
                 }
             }
-            WindowEvent::Focused(true) => self.last_focused = Some(id),
+            WindowEvent::Focused(true) => {
+                self.last_focused = Some(id);
+                self.remember(id);
+            }
             WindowEvent::Focused(false) => {
                 let interval = self.interval();
                 if let Some(frame) = self.frames.get_mut(&id)
@@ -627,6 +653,10 @@ impl App {
                     frame.window.set_window_level(WindowLevel::Normal);
                     frame.window.set_window_level(WindowLevel::AlwaysOnTop);
                     frame.refit(&mut self.text);
+                }
+                let target = self.remembered_frame().or_else(|| self.frames.keys().next().copied());
+                if let Some(frame) = target.and_then(|id| self.frames.get(&id)) {
+                    frame.window.focus_window();
                 }
             }
             Action::Quit => self.quit(event_loop),
