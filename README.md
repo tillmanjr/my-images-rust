@@ -17,7 +17,9 @@ Put `my-images.exe` in a folder with an `images\` folder next to it, and run it.
 | Hold Ctrl | Outline and × appear: drag to move, drag an edge to resize (the new size becomes the window's size limit), click × to close |
 | Ctrl+N | New window next to this one |
 
-The last window closing quits the app.
+The tray icon's menu has New window, Save layout…, Layouts (load, load at startup,
+delete), Interval, Bring all windows to front, and Quit. Layouts are saved as
+`layouts\<name>.toml` next to the exe. The last window closing quits the app.
 
 ## Build
 
@@ -35,5 +37,4 @@ None. This is a desktop app with no network services.
 
 ## Status
 
-Milestone 1 (1.1.2 parity with fixes, structured for multiple windows) is in place.
-Not yet built: tray icon, layouts, interval presets, startup layout.
+Milestones 1 (1.1.2 parity with fixes) and 2 (tray and layouts) are in place.

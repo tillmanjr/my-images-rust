@@ -2,11 +2,14 @@
 
 use crate::frame::Frame;
 use crate::header::TextEngine;
+use crate::layouts::{Layout, LayoutStore, LayoutWindow, suggested_name};
 use crate::library::Library;
 use crate::picture::Picture;
 use crate::platform;
+use crate::prompt::{Prompt, PromptResult};
 use crate::settings::{DEFAULT_BOX, Settings, SettingsFile, WindowPlacement};
 use crate::sizing::{self, Rect, Size};
+use crate::tray::{Action, MenuState, Tray};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -23,6 +26,7 @@ use winit::window::{WindowId, WindowLevel};
 #[derive(Debug)]
 pub enum UserEvent {
     ImagesChanged,
+    Menu(tray_icon::menu::MenuId),
 }
 
 /// Wait this long after the last folder change before rescanning, so a burst of
@@ -48,6 +52,11 @@ pub struct App {
     watching_images: bool,
     rescan_at: Option<Instant>,
     started: bool,
+    layouts: LayoutStore,
+    tray: Option<Tray>,
+    prompt: Option<Prompt>,
+    /// The image window most recently focused; where "New window" opens next to.
+    last_focused: Option<WindowId>,
 }
 
 /// How to pick the image a frame moves to.
@@ -66,6 +75,7 @@ impl App {
         let settings_file = SettingsFile::new(&home);
         let settings = settings_file.load();
         let library = Library::new(home.join("images"));
+        let layouts = LayoutStore::new(&home);
         Self {
             home,
             settings_file,
@@ -81,6 +91,10 @@ impl App {
             watching_images: false,
             rescan_at: None,
             started: false,
+            layouts,
+            tray: None,
+            prompt: None,
+            last_focused: None,
         }
     }
 
@@ -88,8 +102,16 @@ impl App {
         Duration::from_secs(self.settings.interval_secs.max(1))
     }
 
-    fn open_frame(&mut self, event_loop: &ActiveEventLoop, placement: Option<WindowPlacement>, after: Option<PathBuf>) {
-        let Some(context) = &self.context else { return };
+    /// Opens an image window. Returns the placement's image name if that image was
+    /// missing (the window then shows the next one instead).
+    fn open_frame(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        placement: Option<WindowPlacement>,
+        after: Option<PathBuf>,
+        paused: bool,
+    ) -> Option<String> {
+        let Some(context) = &self.context else { return None };
         let bounds = placement
             .as_ref()
             .map(|p| Size { w: p.box_width, h: p.box_height })
@@ -114,23 +136,27 @@ impl App {
             Ok(w) => Rc::new(w),
             Err(e) => {
                 eprintln!("Could not create a window: {e}");
-                return;
+                return None;
             }
         };
         let surface = match softbuffer::Surface::new(context, window.clone()) {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("Could not create a drawing surface: {e}");
-                return;
+                return None;
             }
         };
 
         let id = window.id();
         let mut frame = Frame::new(window, surface, bounds);
-        frame.due = Some(Instant::now() + self.interval());
+        frame.paused = paused;
+        frame.due = (!paused).then(|| Instant::now() + self.interval());
         // The placement's own image if it is still there; otherwise the next one after it.
-        let wanted = placement.and_then(|p| p.image).map(|name| self.library.dir().join(name));
-        let picture = match wanted.as_deref().and_then(|path| self.load_exact(path)) {
+        let wanted_name = placement.and_then(|p| p.image);
+        let wanted = wanted_name.as_ref().map(|name| self.library.dir().join(name));
+        let exact = wanted.as_deref().and_then(|path| self.load_exact(path));
+        let missing = if exact.is_none() { wanted_name } else { None };
+        let picture = match exact {
             Some(picture) => Some(picture),
             None => self.pick_picture(Some(id), wanted.as_deref().or(after.as_deref()), Step::NextUnshown),
         };
@@ -139,6 +165,7 @@ impl App {
         frame.refit(&mut self.text);
         frame.window.set_visible(true);
         self.frames.insert(id, frame);
+        missing
     }
 
     fn load_exact(&mut self, path: &Path) -> Option<Picture> {
@@ -228,9 +255,19 @@ impl App {
             self.settings.last_window = Some(frame.placement());
         }
         if self.frames.is_empty() {
-            self.settings_file.save(&self.settings);
-            event_loop.exit();
+            self.quit(event_loop);
         }
+    }
+
+    fn quit(&mut self, event_loop: &ActiveEventLoop) {
+        let remembered = self.last_focused.and_then(|id| self.frames.get(&id)).or_else(|| self.frames.values().next());
+        if let Some(frame) = remembered {
+            self.settings.last_window = Some(frame.placement());
+        }
+        self.settings_file.save(&self.settings);
+        self.prompt = None;
+        self.frames.clear();
+        event_loop.exit();
     }
 
     fn new_frame_next_to(&mut self, event_loop: &ActiveEventLoop, id: WindowId) {
@@ -241,7 +278,7 @@ impl App {
         placement.y += offset;
         placement.image = None;
         let after = frame.current_path().map(Path::to_path_buf);
-        self.open_frame(event_loop, Some(placement), after);
+        self.open_frame(event_loop, Some(placement), after, false);
     }
 
     fn start_watching(&mut self) {
@@ -329,20 +366,35 @@ impl ApplicationHandler<UserEvent> for App {
             self.max_image = max;
         }
         self.start_watching();
-        let placement = self.settings.last_window.clone();
-        self.open_frame(event_loop, placement, None);
+        self.start_tray();
+
+        let startup = self.settings.startup_layout.clone();
+        let loaded = startup.is_some_and(|name| self.load_layout(event_loop, &name));
+        if !loaded {
+            let placement = self.settings.last_window.clone();
+            self.open_frame(event_loop, placement, None, false);
+        }
         if self.frames.is_empty() {
             event_loop.exit();
         }
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::ImagesChanged => self.rescan_at = Some(Instant::now() + RESCAN_DELAY),
+            UserEvent::Menu(id) => {
+                if let Some(action) = self.tray.as_ref().and_then(|t| t.action(&id)) {
+                    self.menu_action(event_loop, action);
+                }
+            }
         }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.prompt.as_ref().is_some_and(|p| p.window.id() == id) {
+            self.prompt_event(event);
+            return;
+        }
         if !self.frames.contains_key(&id) {
             return;
         }
@@ -376,6 +428,7 @@ impl ApplicationHandler<UserEvent> for App {
                     self.settings_file.save(&self.settings);
                 }
             }
+            WindowEvent::Focused(true) => self.last_focused = Some(id),
             WindowEvent::Focused(false) => {
                 let interval = self.interval();
                 if let Some(frame) = self.frames.get_mut(&id)
@@ -384,7 +437,9 @@ impl ApplicationHandler<UserEvent> for App {
                     end_ctrl_mode(frame, &mut self.text, interval);
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
+            // Synthetic events replay keys already held when a window gains focus; only
+            // real presses count.
+            WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
                 let ctrl = self.frames.get(&id).is_some_and(|f| f.ctrl_mode);
                 if event.state == ElementState::Pressed
                     && !event.repeat
@@ -486,5 +541,166 @@ fn end_ctrl_mode(frame: &mut Frame, text: &mut TextEngine, interval: Duration) {
     frame.refit(text);
     if !frame.paused {
         frame.due = Some(Instant::now() + interval);
+    }
+}
+
+// Tray, layouts and the save prompt.
+impl App {
+    fn menu_state(&self) -> (Vec<String>, Option<String>, u64) {
+        (self.layouts.names(), self.settings.startup_layout.clone(), self.settings.interval_secs)
+    }
+
+    fn start_tray(&mut self) {
+        let proxy = self.proxy.clone();
+        tray_icon::menu::MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: tray_icon::menu::MenuEvent| {
+            let _ = proxy.send_event(UserEvent::Menu(event.id));
+        })));
+        let (layouts, startup, interval_secs) = self.menu_state();
+        let state = MenuState { layouts: &layouts, startup_layout: startup.as_deref(), interval_secs };
+        match Tray::new(&state) {
+            Ok(tray) => self.tray = Some(tray),
+            Err(e) => eprintln!("Could not create the tray icon: {e}"),
+        }
+    }
+
+    fn rebuild_tray_menu(&mut self) {
+        let (layouts, startup, interval_secs) = self.menu_state();
+        if let Some(tray) = self.tray.as_mut() {
+            tray.rebuild(&MenuState { layouts: &layouts, startup_layout: startup.as_deref(), interval_secs });
+        }
+    }
+
+    fn notify(&self, title: &str, message: &str) {
+        match &self.tray {
+            Some(tray) => tray.notify(title, message),
+            None => eprintln!("{title}: {message}"),
+        }
+    }
+
+    fn menu_action(&mut self, event_loop: &ActiveEventLoop, action: Action) {
+        match action {
+            Action::NewWindow => {
+                let anchor = self.last_focused.filter(|id| self.frames.contains_key(id));
+                match anchor.or_else(|| self.frames.keys().next().copied()) {
+                    Some(id) => self.new_frame_next_to(event_loop, id),
+                    None => {
+                        let placement = self.settings.last_window.clone().map(|p| WindowPlacement { image: None, ..p });
+                        self.open_frame(event_loop, placement, None, false);
+                    }
+                }
+            }
+            Action::SaveLayout => self.open_prompt(event_loop),
+            Action::LoadLayout(name) => {
+                self.load_layout(event_loop, &name);
+            }
+            Action::ToggleStartup(name) => {
+                let is_startup = self.settings.startup_layout.as_deref() == Some(name.as_str());
+                self.settings.startup_layout = if is_startup { None } else { Some(name) };
+                self.settings_file.save(&self.settings);
+                self.rebuild_tray_menu();
+            }
+            Action::DeleteLayout(name) => {
+                if platform::confirm("Delete layout", &format!("Delete the layout \u{201c}{name}\u{201d}?")) {
+                    if let Err(e) = self.layouts.delete(&name) {
+                        self.notify("Could not delete the layout", &e);
+                    }
+                    if self.settings.startup_layout.as_deref() == Some(name.as_str()) {
+                        self.settings.startup_layout = None;
+                        self.settings_file.save(&self.settings);
+                    }
+                }
+                self.rebuild_tray_menu();
+            }
+            Action::SetInterval(secs) => {
+                self.settings.interval_secs = secs;
+                self.settings_file.save(&self.settings);
+                let next = Instant::now() + self.interval();
+                for frame in self.frames.values_mut().filter(|f| f.due.is_some()) {
+                    frame.due = Some(next);
+                }
+                self.rebuild_tray_menu();
+            }
+            Action::BringToFront => {
+                for frame in self.frames.values_mut() {
+                    // Re-asserting the level raises the window above other always-on-top
+                    // windows; refitting pulls it back inside its monitor's work area.
+                    frame.window.set_window_level(WindowLevel::Normal);
+                    frame.window.set_window_level(WindowLevel::AlwaysOnTop);
+                    frame.refit(&mut self.text);
+                }
+            }
+            Action::Quit => self.quit(event_loop),
+        }
+    }
+
+    /// Replaces the open windows with a saved layout. Returns whether it loaded.
+    fn load_layout(&mut self, event_loop: &ActiveEventLoop, name: &str) -> bool {
+        let layout = match self.layouts.load(name) {
+            Ok(layout) if !layout.windows.is_empty() => layout,
+            Ok(_) => {
+                self.notify("Layout is empty", &format!("\u{201c}{name}\u{201d} has no windows."));
+                return false;
+            }
+            Err(e) => {
+                self.notify("Could not load the layout", &e);
+                return false;
+            }
+        };
+
+        // Close the current windows first, so the layout's images are not skipped as
+        // duplicates of what is on screen now.
+        self.frames.clear();
+        self.last_focused = None;
+        let missing: Vec<String> = layout
+            .windows
+            .into_iter()
+            .filter_map(|w| self.open_frame(event_loop, Some(w.placement), None, w.paused))
+            .collect();
+        if !missing.is_empty() {
+            self.notify(&format!("Missing images in \u{201c}{name}\u{201d}"), &missing.join(", "));
+        }
+        true
+    }
+
+    fn open_prompt(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(prompt) = &self.prompt {
+            prompt.window.focus_window();
+            return;
+        }
+        let Some(context) = &self.context else { return };
+        let existing = self.layouts.names();
+        let suggestion = suggested_name(&existing);
+        match Prompt::open(event_loop, context, suggestion, existing) {
+            Ok(prompt) => self.prompt = Some(prompt),
+            Err(e) => eprintln!("Could not open the save window: {e}"),
+        }
+    }
+
+    fn prompt_event(&mut self, event: WindowEvent) {
+        let Some(prompt) = self.prompt.as_mut() else { return };
+        match event {
+            WindowEvent::CloseRequested => self.prompt = None,
+            WindowEvent::RedrawRequested => prompt.redraw(&mut self.text),
+            WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => match prompt.key(&event) {
+                PromptResult::Pending => {}
+                PromptResult::Cancel => self.prompt = None,
+                PromptResult::Submit(name) => {
+                    self.prompt = None;
+                    self.save_layout(&name);
+                }
+            },
+            _ => {}
+        }
+    }
+
+    fn save_layout(&mut self, name: &str) {
+        let mut windows: Vec<LayoutWindow> =
+            self.frames.values().map(|f| LayoutWindow { placement: f.placement(), paused: f.paused }).collect();
+        // Top-to-bottom, left-to-right, so the file reads in screen order.
+        windows.sort_by_key(|w| (w.placement.y, w.placement.x));
+        match self.layouts.save(name, &Layout { windows }) {
+            Ok(()) => self.rebuild_tray_menu(),
+            Err(e) => self.notify("Could not save the layout", &e),
+        }
     }
 }

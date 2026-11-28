@@ -102,15 +102,20 @@ Fixes and changes:
 
 ## Tray icon
 
-The app's home. Menu:
+The app's home; left or right click opens the menu:
 
-- New window
-- Save layout… (asks for a name)
-- Load layout ▸ (the saved layouts; each can be loaded, set as the startup layout, or
-  deleted)
-- Interval ▸ (the presets)
-- Bring all windows to front
-- Quit
+- New window (next to the most recently focused window)
+- Save layout… opens a small window asking for a name. "Layout N" is suggested and
+  selected. A matching name is flagged as replacing that layout. Enter saves, Esc
+  cancels.
+- Layouts ▸ one submenu per saved layout: Load, Load at startup (a check mark; the
+  startup layout is also labeled "(startup)"), Delete… (asks Yes/No first)
+- Interval ▸ the presets, with the current one checked; changing it restarts the
+  running windows' countdowns
+- Bring all windows to front (also pulls them back inside their monitor)
+- Quit (remembers the focused window as the last-used one)
+
+Notifications (missing images, unreadable layouts) are tray balloons.
 
 ## Layouts, settings, startup
 
@@ -150,8 +155,8 @@ The app's home. Menu:
 1. **1.1.2 parity, with fixes** (done 2026-11-28): one window at startup, with all of
    the image-window behavior, sizing, live folder watching, last-window settings, and
    Ctrl+N with the timer skipping images already on screen.
-2. **Tray and layouts:** tray icon and menu, named layouts, startup layout, interval
-   presets, bring-all-to-front, and a missing-image notification.
+2. **Tray and layouts** (done 2026-11-28): tray icon and menu, named layouts, startup
+   layout, interval presets, bring-all-to-front, and a missing-image notification.
 
 ## Later / open
 

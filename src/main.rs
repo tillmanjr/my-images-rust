@@ -4,12 +4,15 @@
 mod app;
 mod frame;
 mod header;
+mod layouts;
 mod library;
 mod picture;
 mod platform;
+mod prompt;
 mod settings;
 mod sizing;
 mod title;
+mod tray;
 
 use std::path::PathBuf;
 use winit::event_loop::EventLoop;

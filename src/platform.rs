@@ -7,6 +7,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
+};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
@@ -43,4 +46,20 @@ unsafe fn monitor_work_area(monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR
 pub fn double_click_time() -> Duration {
     // SAFETY: no arguments, no side effects.
     Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }))
+}
+
+/// A Yes/No question box. Returns whether Yes was chosen.
+pub fn confirm(title: &str, question: &str) -> bool {
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (title, question) = (wide(title), wide(question));
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    let answer = unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            question.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND,
+        )
+    };
+    answer == IDYES
 }

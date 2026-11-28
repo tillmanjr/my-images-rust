@@ -34,38 +34,61 @@ impl TextEngine {
         Self { fonts, cache: SwashCache::new(), family }
     }
 
-    fn layout(&mut self, text: &str, width_logical: f64, scale: f64) -> Buffer {
+    /// Lays out `text` wrapped to `wrap_px` physical pixels (or unwrapped for `None`).
+    fn layout(&mut self, text: &str, wrap_px: Option<f32>, scale: f64) -> Buffer {
         let scale = scale as f32;
         let metrics = Metrics::new(FONT_PX * scale, LINE_PX * scale);
         let mut buffer = Buffer::new(&mut self.fonts, metrics);
-        buffer.set_wrap(Wrap::WordOrGlyph);
-        let text_w = ((width_logical - 2.0 * PAD_X).max(1.0) as f32) * scale;
-        buffer.set_size(Some(text_w), None);
+        buffer.set_wrap(if wrap_px.is_some() { Wrap::WordOrGlyph } else { Wrap::None });
+        buffer.set_size(wrap_px.map(|w| w.max(1.0)), None);
         let attrs = Attrs::new().family(Family::Name(&self.family));
         buffer.set_text(text, &attrs, Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.fonts, false);
         buffer
     }
 
+    fn header_wrap_px(width_logical: f64, scale: f64) -> Option<f32> {
+        Some(((width_logical - 2.0 * PAD_X) * scale) as f32)
+    }
+
     /// Header height, in logical pixels, for a window `width_logical` wide.
     pub fn header_height(&mut self, text: &str, width_logical: f64, scale: f64) -> f64 {
-        let lines = self.layout(text, width_logical, scale).layout_runs().count().max(1);
+        let wrap = Self::header_wrap_px(width_logical, scale);
+        let lines = self.layout(text, wrap, scale).layout_runs().count().max(1);
         PAD_TOP + lines as f64 * f64::from(LINE_PX) + PAD_BOTTOM
     }
 
-    /// Draws `text` into a 0RGB pixel buffer `stride` pixels wide, over `background`.
-    pub fn draw(
+    /// Draws a frame's title into the header rows of a 0RGB pixel buffer `stride` wide.
+    pub fn draw(&mut self, pixels: &mut [u32], stride: u32, text: &str, width_logical: f64, scale: f64, color: [u8; 3]) {
+        let wrap = Self::header_wrap_px(width_logical, scale);
+        let origin = ((PAD_X * scale).round() as i32, (PAD_TOP * scale).round() as i32);
+        self.draw_at(pixels, stride, text, origin, wrap, scale, color);
+    }
+
+    /// Width of one unwrapped line of `text`, in physical pixels.
+    pub fn line_width(&mut self, text: &str, scale: f64) -> f64 {
+        let buffer = self.layout(text, None, scale);
+        buffer.layout_runs().map(|run| f64::from(run.line_w)).fold(0.0, f64::max)
+    }
+
+    pub fn line_height_px(scale: f64) -> f64 {
+        f64::from(LINE_PX) * scale
+    }
+
+    /// Draws `text` with its top-left at `origin` (physical pixels), clipped to the buffer.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_at(
         &mut self,
         pixels: &mut [u32],
         stride: u32,
         text: &str,
-        width_logical: f64,
+        origin: (i32, i32),
+        wrap_px: Option<f32>,
         scale: f64,
         color: [u8; 3],
     ) {
-        let mut buffer = self.layout(text, width_logical, scale);
-        let ox = (PAD_X * scale).round() as i32;
-        let oy = (PAD_TOP * scale).round() as i32;
+        let mut buffer = self.layout(text, wrap_px, scale);
+        let (ox, oy) = origin;
         let rows = pixels.len() as i32 / stride as i32;
         let cosmic_color = Color::rgb(color[0], color[1], color[2]);
         buffer.draw(&mut self.fonts, &mut self.cache, cosmic_color, |x, y, w, h, c| {
