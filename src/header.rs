@@ -13,24 +13,31 @@ const CLOSE_SIZE: f64 = 8.0;
 pub const ANTIQUE_WHITE: [u8; 3] = [250, 235, 215];
 pub const GRAY: [u8; 3] = [128, 128, 128];
 
-const PREFERRED_FONT: &str = "Monospac821 BT";
-const FALLBACK_FONT: &str = "Consolas";
+/// Title fonts in order of preference; the first installed one is used. 1.1.2 asked for
+/// Monospac821 BT, but on machines without it WinForms showed Microsoft Sans Serif,
+/// which is the look being kept.
+const TITLE_FONTS: &[&str] = &["Microsoft Sans Serif", "Segoe UI"];
 
 pub struct TextEngine {
     fonts: FontSystem,
     cache: SwashCache,
     family: String,
+    /// The family has no bold face (Microsoft Sans Serif doesn't), so bold is simulated
+    /// by drawing each glyph twice, offset sideways, as GDI does.
+    fake_bold: bool,
 }
 
 impl TextEngine {
     pub fn new() -> Self {
         let fonts = FontSystem::new();
-        let has_preferred = fonts
-            .db()
-            .faces()
-            .any(|f| f.families.iter().any(|(name, _)| name.eq_ignore_ascii_case(PREFERRED_FONT)));
-        let family = if has_preferred { PREFERRED_FONT } else { FALLBACK_FONT }.to_string();
-        Self { fonts, cache: SwashCache::new(), family }
+        let has_family = |name: &str, bold_only: bool| {
+            fonts.db().faces().any(|f| {
+                f.families.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) && (!bold_only || f.weight.0 >= 600)
+            })
+        };
+        let family = TITLE_FONTS.iter().find(|name| has_family(name, false)).unwrap_or(&TITLE_FONTS[0]);
+        let fake_bold = !has_family(family, true);
+        Self { fonts, cache: SwashCache::new(), family: family.to_string(), fake_bold }
     }
 
     fn layout(&mut self, text: &str, width_logical: f64, scale: f64) -> Buffer {
@@ -66,22 +73,34 @@ impl TextEngine {
         let ox = (PAD_X * scale).round() as i32;
         let oy = (PAD_TOP * scale).round() as i32;
         let rows = pixels.len() as i32 / stride as i32;
-        let color = Color::rgb(color[0], color[1], color[2]);
-        buffer.draw(&mut self.fonts, &mut self.cache, color, |x, y, w, h, c| {
-            let a = u32::from(c.a());
-            if a == 0 {
+        let bold_offsets: &[i32] = if self.fake_bold { &[0, (scale.round() as i32).max(1)] } else { &[0] };
+
+        // Glyph coverage is collected first and blended once, so the doubled strokes of
+        // fake bold don't over-darken their anti-aliased edges.
+        let mut coverage = vec![0u8; pixels.len()];
+        let cosmic_color = Color::rgb(color[0], color[1], color[2]);
+        buffer.draw(&mut self.fonts, &mut self.cache, cosmic_color, |x, y, w, h, c| {
+            if c.a() == 0 {
                 return;
             }
             for py in (oy + y)..(oy + y + h as i32) {
                 for px in (ox + x)..(ox + x + w as i32) {
-                    if px < 0 || py < 0 || px >= stride as i32 || py >= rows {
-                        continue;
+                    for dx in bold_offsets {
+                        let px = px + dx;
+                        if px < 0 || py < 0 || px >= stride as i32 || py >= rows {
+                            continue;
+                        }
+                        let i = (py as u32 * stride + px as u32) as usize;
+                        coverage[i] = coverage[i].max(c.a());
                     }
-                    let i = (py as u32 * stride + px as u32) as usize;
-                    pixels[i] = blend(pixels[i], [c.r(), c.g(), c.b()], a);
                 }
             }
         });
+        for (pixel, &a) in pixels.iter_mut().zip(&coverage) {
+            if a > 0 {
+                *pixel = blend(*pixel, color, u32::from(a));
+            }
+        }
     }
 }
 
