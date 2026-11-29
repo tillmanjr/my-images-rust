@@ -22,7 +22,7 @@ behavior). `cSharpReference/MyImages/` is the build in daily use. The whole
 
 Kept from 1.1.2:
 
-- Borderless, always on top, dark background `rgb(32,32,32)`.
+- Borderless, always on top (unless Stay on top is turned off in the tray), dark background `rgb(32,32,32)`.
 - A title area at the top shows a cleaned-up file name: the extension is dropped, `-`
   becomes a space, a space goes before each capital letter, and double spaces are
   collapsed. Long names wrap onto more lines.
@@ -130,7 +130,12 @@ The app's home; left or right click opens the menu:
   "(startup)"), Delete… (asks Yes/No first)
 - Interval ▸ the presets, with the current one checked; changing it restarts the
   running windows' countdowns
-- Bring all windows to front (also pulls them back inside their monitor)
+- Stay on top (a check mark, on by default): app-wide, applies at once to every image
+  window and to new ones; saved in `settings.toml`, not in layouts. The layout-name
+  prompt always stays on top. With it off, the windows still have no taskbar buttons,
+  so Bring all windows to front is the way to get covered windows back.
+- Bring all windows to front (also pulls them back inside their monitor); with Stay on
+  top off it raises them above other windows without making them stay on top
 - Quit (remembers the focused window as the last-used one)
 
 Notifications (missing images, unreadable layouts) are tray balloons.
@@ -139,7 +144,7 @@ Notifications (missing images, unreadable layouts) are tray balloons.
 
 - All of the app's files live **next to the exe**, making it portable alongside
   `images\`.
-  - `settings.toml`: interval, startup layout name, and the last-closed window's
+  - `settings.toml`: interval, stay on top, startup layout name, and the last-closed window's
     position, bounding box, and image.
   - `layouts\<name>.toml`: one file per layout. For each window: image file name
     (relative to `images\`), position, bounding box, paused.
@@ -177,6 +182,12 @@ Notifications (missing images, unreadable layouts) are tray balloons.
    Ctrl+N with the timer skipping images already on screen.
 2. **Tray and layouts** (done 2026-11-28): tray icon and menu, named layouts, startup
    layout, interval presets, bring-all-to-front, and a missing-image notification.
+
+## Versioning
+
+`Cargo.toml` holds `major.minor.build`; the build number goes up by one with each change
+that ships a new release exe (starting at 0.1.1, the Stay on top toggle). The tray
+tooltip and the exe's file properties show the version.
 
 ## Later / open
 

@@ -133,7 +133,7 @@ impl App {
             .with_title("My Images")
             .with_decorations(false)
             .with_resizable(false)
-            .with_window_level(WindowLevel::AlwaysOnTop)
+            .with_window_level(self.window_level())
             .with_skip_taskbar(true)
             .with_visible(false)
             .with_inner_size(LogicalSize::new(bounds.w, bounds.h));
@@ -577,12 +577,17 @@ fn end_ctrl_mode(frame: &mut Frame, text: &mut TextEngine, interval: Duration) {
 
 // Tray, layouts and the save prompt.
 impl App {
+    fn window_level(&self) -> WindowLevel {
+        if self.settings.stay_on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }
+    }
+
     fn menu_state(&self) -> MenuState {
         MenuState {
             layouts: self.layouts.names(),
             startup_layout: self.settings.startup_layout.clone(),
             current_layout: self.current_layout.clone(),
             interval_secs: self.settings.interval_secs,
+            stay_on_top: self.settings.stay_on_top,
         }
     }
 
@@ -663,12 +668,26 @@ impl App {
                 }
                 self.rebuild_tray_menu();
             }
+            Action::ToggleStayOnTop => {
+                self.settings.stay_on_top = !self.settings.stay_on_top;
+                self.settings_file.save(&self.settings);
+                let level = self.window_level();
+                for frame in self.frames.values() {
+                    frame.window.set_window_level(level);
+                }
+                self.rebuild_tray_menu();
+            }
             Action::BringToFront => {
                 for frame in self.frames.values_mut() {
-                    // Re-asserting the level raises the window above other always-on-top
-                    // windows; refitting pulls it back inside its monitor's work area.
-                    frame.window.set_window_level(WindowLevel::Normal);
-                    frame.window.set_window_level(WindowLevel::AlwaysOnTop);
+                    // Passing through the other level and back raises the window: above
+                    // other always-on-top windows, or (when not staying on top) to the top
+                    // of the normal windows. Refitting pulls it back inside its work area.
+                    let (other, level) = match self.settings.stay_on_top {
+                        true => (WindowLevel::Normal, WindowLevel::AlwaysOnTop),
+                        false => (WindowLevel::AlwaysOnTop, WindowLevel::Normal),
+                    };
+                    frame.window.set_window_level(other);
+                    frame.window.set_window_level(level);
                     frame.refit(&mut self.text);
                 }
                 let target = self.remembered_frame().or_else(|| self.frames.keys().next().copied());

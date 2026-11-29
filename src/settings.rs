@@ -10,6 +10,8 @@ pub const DEFAULT_BOX: f64 = 400.0;
 #[serde(default)]
 pub struct Settings {
     pub interval_secs: u64,
+    /// Whether the image windows stay above other apps' windows.
+    pub stay_on_top: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub startup_layout: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -18,7 +20,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { interval_secs: DEFAULT_INTERVAL_SECS, startup_layout: None, last_window: None }
+        Self { interval_secs: DEFAULT_INTERVAL_SECS, stay_on_top: true, startup_layout: None, last_window: None }
     }
 }
 
@@ -78,6 +80,7 @@ mod tests {
     fn round_trips() {
         let s = Settings {
             interval_secs: 60,
+            stay_on_top: false,
             startup_layout: Some("Desk".into()),
             last_window: Some(WindowPlacement { x: -1200, y: 40, box_width: 520.0, box_height: 380.0, image: Some("Saturn.png".into()) }),
         };

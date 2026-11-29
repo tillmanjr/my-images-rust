@@ -17,7 +17,7 @@ Put `my-images.exe` in a folder with an `images\` folder next to it, and run it.
 | Ctrl+N | New window next to this one |
 
 The tray icon's menu has New window, Save "<current layout>", Save layout as…, Layouts
-(load, rename, load at startup, delete), Interval, Bring all windows to front, and Quit. Layouts are saved as
+(load, rename, load at startup, delete), Interval, Stay on top, Bring all windows to front, and Quit. Layouts are saved as
 `layouts\<name>.toml` next to the exe. The last window closing quits the app.
 
 ## Build
@@ -29,6 +29,12 @@ cargo test
 
 For development, `--home <dir>` uses another folder in place of the exe's folder:
 `cargo run -- --home D:\some\folder` (expects `D:\some\folder\images\`).
+
+## Version
+
+The version is in `Cargo.toml` as `major.minor.build`. The last number is the build
+number: it goes up by one with each change that gets a new release exe. The tray icon's
+tooltip and the exe's file properties show it.
 
 ## Ports
 

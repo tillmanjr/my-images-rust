@@ -23,6 +23,7 @@ pub enum Action {
     ToggleStartup(String),
     DeleteLayout(String),
     SetInterval(u64),
+    ToggleStayOnTop,
     BringToFront,
     Quit,
 }
@@ -34,6 +35,7 @@ pub struct MenuState {
     /// The layout last loaded or saved, which "Save" updates.
     pub current_layout: Option<String>,
     pub interval_secs: u64,
+    pub stay_on_top: bool,
 }
 
 /// How a balloon notification is presented.
@@ -54,7 +56,7 @@ impl Tray {
     pub fn new(state: &MenuState) -> Result<Self, String> {
         let (menu, actions) = build_menu(state);
         let icon = TrayIconBuilder::new()
-            .with_tooltip("My Images")
+            .with_tooltip(concat!("My Images ", env!("CARGO_PKG_VERSION")))
             .with_icon(app_icon())
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(true)
@@ -160,6 +162,7 @@ fn build_menu(state: &MenuState) -> (Menu, HashMap<MenuId, Action>) {
     let _ = menu.append(&layouts);
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&interval);
+    let _ = menu.append(&check(a, "Stay on top", state.stay_on_top, Action::ToggleStayOnTop));
     let _ = menu.append(&item(a, "Bring all windows to front", Action::BringToFront));
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&item(a, "Quit", Action::Quit));
