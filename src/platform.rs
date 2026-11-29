@@ -1,14 +1,12 @@
 //! The few Win32 calls winit does not cover.
 
 use crate::sizing::Rect;
-use std::time::Duration;
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
 };
@@ -43,11 +41,6 @@ unsafe fn monitor_work_area(monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR
     }
     let w = info.rcWork;
     Some(Rect { x: w.left, y: w.top, w: w.right - w.left, h: w.bottom - w.top })
-}
-
-pub fn double_click_time() -> Duration {
-    // SAFETY: no arguments, no side effects.
-    Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }))
 }
 
 /// A Yes/No question box. Returns whether Yes was chosen.

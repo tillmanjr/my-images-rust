@@ -27,7 +27,9 @@ Kept from 1.1.2:
   becomes a space, a space goes before each capital letter, and double spaces are
   collapsed. Long names wrap onto more lines.
 - Mouse on the image: **left** = next, **right** = previous, **middle** = pause/resume.
-- **Double-click the title** closes this window.
+- **Closing a window** is deliberate: only the × shown while Ctrl is held closes it.
+  (Double-clicking the title used to close it too; removed because it was too easy
+  to trigger by accident.)
 - **Hold Ctrl** to move and resize the window; the timer is held meanwhile.
 
 Fixes and changes:

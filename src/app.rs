@@ -539,19 +539,6 @@ impl App {
             return;
         }
 
-        if in_header && (button, state) == (MouseButton::Left, ElementState::Pressed) {
-            let now = Instant::now();
-            let Some(frame) = self.frames.get_mut(&id) else { return };
-            let double = frame.last_header_press.is_some_and(|(t, (px, py))| {
-                now.duration_since(t) <= platform::double_click_time() && (px - x).abs() <= 4.0 && (py - y).abs() <= 4.0
-            });
-            if double {
-                self.close_frame(event_loop, id);
-                return;
-            }
-            frame.last_header_press = Some((now, (x, y)));
-        }
-
         // Ctrl mode: a left drag moves the window, or resizes it from an edge.
         if ctrl_mode {
             if (button, state) == (MouseButton::Left, ElementState::Pressed)

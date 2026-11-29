@@ -46,7 +46,6 @@ pub struct Frame {
     /// The inner size last requested by `refit`, in physical pixels.
     fitted: PhysicalSize<u32>,
     pub cursor: (f64, f64),
-    pub last_header_press: Option<(Instant, (f64, f64))>,
 }
 
 impl Frame {
@@ -65,7 +64,6 @@ impl Frame {
             ctrl_mode: false,
             fitted,
             cursor: (0.0, 0.0),
-            last_header_press: None,
         }
     }
 
