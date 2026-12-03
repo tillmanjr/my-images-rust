@@ -106,16 +106,19 @@ mod tests {
 
     fn window(image: &str, paused: bool) -> LayoutWindow {
         LayoutWindow {
-            placement: WindowPlacement { x: 10, y: -20, box_width: 400.0, box_height: 300.0, image: Some(image.into()) },
+            placement: WindowPlacement { x: 10, y: -20, box_width: 400.0, box_height: 300.0, folder: None, image: Some(image.into()) },
             paused,
         }
     }
 
     #[test]
     fn round_trips() {
-        let layout = Layout { windows: vec![window("Saturn.png", true), window("Green Eye.jpg", false)] };
+        let mut space = window("Saturn.png", true);
+        space.placement.folder = Some("Space".into());
+        let layout = Layout { windows: vec![space, window("Green Eye.jpg", false)] };
         let text = toml::to_string_pretty(&layout).unwrap();
         assert!(text.contains("[[window]]"), "{text}");
+        assert_eq!(text.matches("folder = ").count(), 1, "the default folder is left out: {text}");
         assert_eq!(toml::from_str::<Layout>(&text).unwrap(), layout);
     }
 

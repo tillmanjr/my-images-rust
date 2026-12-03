@@ -1,6 +1,7 @@
 //! One image window ("frame"): its state, geometry and drawing.
 
 use crate::header::{self, ANTIQUE_WHITE, GRAY, TextEngine};
+use crate::library::{DEFAULT_FOLDER, same_folder};
 use crate::picture::{Picture, rgb};
 use crate::platform;
 use crate::settings::WindowPlacement;
@@ -32,6 +33,8 @@ pub struct Frame {
     surface: Surface<OwnedDisplayHandle, Rc<Window>>,
     pub picture: Option<Picture>,
     pub pending: Option<Pending>,
+    /// The image folder (a subfolder of `images\`) this window takes its images from.
+    pub folder: String,
     /// Whether the window has been made visible; it stays hidden until its first image
     /// is ready.
     visible: bool,
@@ -49,13 +52,14 @@ pub struct Frame {
 }
 
 impl Frame {
-    pub fn new(window: Rc<Window>, surface: Surface<OwnedDisplayHandle, Rc<Window>>, bounds: Size) -> Self {
+    pub fn new(window: Rc<Window>, surface: Surface<OwnedDisplayHandle, Rc<Window>>, bounds: Size, folder: String) -> Self {
         let fitted = window.inner_size();
         Self {
             window,
             surface,
             picture: None,
             pending: None,
+            folder,
             visible: false,
             message: String::new(),
             paused: false,
@@ -96,7 +100,8 @@ impl Frame {
     pub fn placement(&self) -> WindowPlacement {
         let pos = self.window.outer_position().unwrap_or_default();
         let image = self.current_path().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
-        WindowPlacement { x: pos.x, y: pos.y, box_width: self.bounds.w, box_height: self.bounds.h, image }
+        let folder = (!same_folder(&self.folder, DEFAULT_FOLDER)).then(|| self.folder.clone());
+        WindowPlacement { x: pos.x, y: pos.y, box_width: self.bounds.w, box_height: self.bounds.h, folder, image }
     }
 
     fn outer_rect(&self) -> Rect {

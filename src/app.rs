@@ -4,7 +4,7 @@ use crate::decoder::{Decoded, Decoder};
 use crate::frame::{Frame, Pending};
 use crate::header::TextEngine;
 use crate::layouts::{Layout, LayoutStore, LayoutWindow, suggested_name};
-use crate::library::Library;
+use crate::library::{DEFAULT_FOLDER, Libraries, move_loose_images, same_folder};
 use crate::platform;
 use crate::prompt::{Prompt, PromptKind, PromptResult};
 use crate::settings::{DEFAULT_BOX, Settings, SettingsFile, WindowPlacement};
@@ -42,7 +42,7 @@ pub struct App {
     home: PathBuf,
     settings_file: SettingsFile,
     settings: Settings,
-    library: Library,
+    libraries: Libraries,
     text: TextEngine,
     proxy: EventLoopProxy<UserEvent>,
     context: Option<softbuffer::Context<OwnedDisplayHandle>>,
@@ -80,7 +80,7 @@ impl App {
     pub fn new(home: PathBuf, proxy: EventLoopProxy<UserEvent>) -> Self {
         let settings_file = SettingsFile::new(&home);
         let settings = settings_file.load();
-        let library = Library::new(home.join("images"));
+        let libraries = Libraries::new(home.join("images"));
         let layouts = LayoutStore::new(&home);
         let decoder_proxy = std::sync::Mutex::new(proxy.clone());
         let decoder = Decoder::new(move |decoded| {
@@ -90,7 +90,7 @@ impl App {
             home,
             settings_file,
             settings,
-            library,
+            libraries,
             text: TextEngine::new(),
             proxy,
             context: None,
@@ -160,37 +160,43 @@ impl App {
         };
 
         let id = window.id();
-        let mut frame = Frame::new(window, surface, bounds);
-        frame.paused = paused;
-        frame.due = (!paused).then(|| Instant::now() + self.interval());
-        frame.message = self.no_images_message();
-        self.frames.insert(id, frame);
-
+        let folder = placement.as_ref().and_then(|p| p.folder.clone()).unwrap_or_else(|| DEFAULT_FOLDER.to_string());
+        let library = self.libraries.get(&folder);
+        let message = no_images_message(library.dir());
         // The placement's own image if it is still there; otherwise the next one after it.
         // The window stays hidden until its image has been decoded.
         let wanted_name = placement.and_then(|p| p.image);
-        let wanted = wanted_name.as_ref().map(|name| self.library.dir().join(name));
-        let found = wanted.clone().filter(|path| self.library.contains(path));
-        let missing = if wanted.is_some() && found.is_none() { wanted_name } else { None };
+        let wanted = wanted_name.as_ref().map(|name| library.dir().join(name));
+        let found = wanted.clone().filter(|path| library.contains(path));
+        let missing = match (&wanted_name, &found) {
+            (Some(name), None) if same_folder(&folder, DEFAULT_FOLDER) => Some(name.clone()),
+            (Some(name), None) => Some(format!("{folder}\\{name}")),
+            _ => None,
+        };
+
+        let mut frame = Frame::new(window, surface, bounds, folder);
+        frame.paused = paused;
+        frame.due = (!paused).then(|| Instant::now() + self.interval());
+        frame.message = message;
+        self.frames.insert(id, frame);
         self.request_picture(id, wanted.as_deref().or(after.as_deref()), Step::NextUnshown, found);
         missing
     }
 
-    fn no_images_message(&self) -> String {
-        format!("No images found in {}", self.library.dir().display())
-    }
-
-    /// The images a frame could move to from `current`, best first. Files that failed to
-    /// decode are left out.
+    /// The images a frame could move to from `current`, best first, from the frame's own
+    /// folder. Files that failed to decode are left out.
     fn candidates(&self, frame: WindowId, current: Option<&Path>, step: Step) -> Vec<PathBuf> {
+        let Some(library) = self.frames.get(&frame).and_then(|f| self.libraries.peek(&f.folder)) else {
+            return Vec::new();
+        };
         let candidates: Vec<PathBuf> = match step {
-            Step::Next => self.library.cycle_from(current).map(Path::to_path_buf).collect(),
-            Step::Previous => self.library.cycle_back_from(current).map(Path::to_path_buf).collect(),
+            Step::Next => library.cycle_from(current).map(Path::to_path_buf).collect(),
+            Step::Previous => library.cycle_back_from(current).map(Path::to_path_buf).collect(),
             Step::NextUnshown => {
                 // Other windows' images, counting ones still being decoded.
                 let shown: HashSet<&Path> =
                     self.frames.iter().filter(|(id, _)| **id != frame).filter_map(|(_, f)| f.heading_to()).collect();
-                let all: Vec<&Path> = self.library.cycle_from(current).collect();
+                let all: Vec<&Path> = library.cycle_from(current).collect();
                 // Unshown images first; if every image is on screen, the plain next one.
                 all.iter()
                     .filter(|p| !shown.contains(*p))
@@ -252,7 +258,11 @@ impl App {
         let Some(current) = self.frames.get(&id).map(|f| f.heading_to().map(Path::to_path_buf)) else {
             return;
         };
-        self.request_picture(id, current.as_deref(), step, None);
+        self.step_from(id, current.as_deref(), step);
+    }
+
+    fn step_from(&mut self, id: WindowId, current: Option<&Path>, step: Step) {
+        self.request_picture(id, current, step, None);
         let interval = self.interval();
         if let Some(frame) = self.frames.get_mut(&id)
             && !frame.paused
@@ -324,7 +334,7 @@ impl App {
 
     fn start_watching(&mut self) {
         let proxy = self.proxy.clone();
-        let filter = self.library.dir().to_path_buf();
+        let filter = self.libraries.root().to_path_buf();
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
             if let Ok(event) = res
                 && event.paths.iter().any(|p| p.starts_with(&filter))
@@ -345,12 +355,13 @@ impl App {
         }
     }
 
+    /// Watches `images\` and all its image folders, while it exists.
     fn watch_images_folder(&mut self) {
         let Some(watcher) = self.watcher.as_mut() else { return };
-        let dir = self.library.dir().to_path_buf();
+        let dir = self.libraries.root().to_path_buf();
         let exists = dir.is_dir();
         if exists && !self.watching_images {
-            self.watching_images = watcher.watch(&dir, RecursiveMode::NonRecursive).is_ok();
+            self.watching_images = watcher.watch(&dir, RecursiveMode::Recursive).is_ok();
         } else if !exists && self.watching_images {
             let _ = watcher.unwatch(&dir);
             self.watching_images = false;
@@ -358,7 +369,7 @@ impl App {
     }
 
     fn rescan(&mut self) {
-        self.library.rescan();
+        self.libraries.rescan(self.frames.values().map(|f| f.folder.as_str()));
         self.failed.clear();
         self.watch_images_folder();
 
@@ -373,11 +384,49 @@ impl App {
         for id in empty {
             self.request_picture(id, None, Step::NextUnshown, None);
         }
-        let message = self.no_images_message();
         for frame in self.frames.values_mut() {
-            frame.message = message.clone();
+            frame.message = no_images_message(&self.libraries.root().join(&frame.folder));
             frame.window.request_redraw();
         }
+    }
+
+    /// Ctrl+right-click: a menu of the image folders; picking one switches the window to it.
+    fn choose_folder(&mut self, id: WindowId) {
+        let Some(frame) = self.frames.get(&id) else { return };
+        let mut folders = self.libraries.folder_names();
+        if !folders.iter().any(|f| same_folder(f, &frame.folder)) {
+            folders.push(frame.folder.clone());
+        }
+        let root = self.libraries.root();
+        let labels: Vec<String> = folders
+            .iter()
+            .map(|f| if root.join(f).is_dir() { f.clone() } else { format!("{f}  (missing)") })
+            .collect();
+        let mut entries = vec![platform::MenuEntry::Heading("Image folder"), platform::MenuEntry::Separator];
+        entries.extend(labels.iter().zip(&folders).map(|(label, f)| platform::MenuEntry::Choice {
+            label,
+            checked: same_folder(f, &frame.folder),
+        }));
+        // The heading and separator come before the folders.
+        let Some(picked) = platform::popup_menu(&frame.window, &entries).and_then(|i| i.checked_sub(2)) else {
+            return;
+        };
+        let folder = folders[picked].clone();
+        if same_folder(&folder, &frame.folder) {
+            return;
+        }
+        let library = self.libraries.get(&folder);
+        let (message, empty) = (no_images_message(library.dir()), library.cycle_from(None).next().is_none());
+        let Some(frame) = self.frames.get_mut(&id) else { return };
+        frame.folder = folder;
+        frame.message = message;
+        if empty {
+            // Nothing to show from the new folder: show its "No images found" message.
+            frame.picture = None;
+        }
+        // Start the new folder from its first image not already on screen.
+        self.step_from(id, None, Step::NextUnshown);
+        self.remember(id);
     }
 
     fn largest_monitor(event_loop: &ActiveEventLoop) -> Option<(u32, u32)> {
@@ -405,8 +454,17 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(max) = Self::largest_monitor(event_loop) {
             self.max_image = max;
         }
-        self.start_watching();
         self.start_tray();
+        // Images that used to lie directly in images\ move into images\default\, once.
+        match move_loose_images(self.libraries.root()) {
+            Ok(0) => {}
+            Ok(n) => {
+                let to = self.libraries.root().join(DEFAULT_FOLDER);
+                self.notify_as(Notice::Info, "Images moved", &format!("Moved {n} images into {}", to.display()));
+            }
+            Err(e) => self.notify("Could not move all images into the default folder", &e),
+        }
+        self.start_watching();
 
         let startup = self.settings.startup_layout.clone();
         let loaded = startup.is_some_and(|name| self.load_layout(event_loop, &name));
@@ -539,8 +597,13 @@ impl App {
             return;
         }
 
-        // Ctrl mode: a left drag moves the window, or resizes it from an edge.
+        // Ctrl mode: a left drag moves the window, or resizes it from an edge; a right
+        // click chooses the image folder.
         if ctrl_mode {
+            if (button, state) == (MouseButton::Right, ElementState::Released) {
+                self.choose_folder(id);
+                return;
+            }
             if (button, state) == (MouseButton::Left, ElementState::Pressed)
                 && let Some(frame) = self.frames.get(&id)
             {
@@ -565,6 +628,10 @@ impl App {
             _ => {}
         }
     }
+}
+
+fn no_images_message(dir: &Path) -> String {
+    format!("No images found in {}", dir.display())
 }
 
 fn end_ctrl_mode(frame: &mut Frame, text: &mut TextEngine, interval: Duration) {
