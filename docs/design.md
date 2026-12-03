@@ -104,11 +104,10 @@ Fixes and changes:
 - Each window has its own image folder, chosen with Ctrl+right-click and saved with its
   placement (`folder = "Space"`; left out for the default folder). Folder names ignore
   case, as Windows does.
-- **Moving to `images\default\`** (added 2026-12-03; images used to lie directly in
-  `images\`): at startup, if `images\default\` doesn't exist, it is created and any image
-  files directly in `images\` are moved into it, once, with a quiet tray balloon. Saved
-  layouts and settings keep working, since a placement without a folder means the
-  default folder. Once `default\` exists, files left directly in `images\` are ignored.
+- Image files directly in `images\` are ignored. (Images used to lie there; moving them
+  into `images\default\` is done by hand. 0.1.2 to 0.1.5 moved them automatically, once;
+  removed in 0.1.6 after the move was done.) Saved layouts and settings keep working,
+  since a placement without a folder means the default folder.
 - A window set to a folder that doesn't exist keeps that folder: it shows "No images
   found in …\images\Space" and picks images up if the folder appears. Its menu lists the
   folder marked "(missing)".
@@ -213,8 +212,7 @@ Notifications (missing images, unreadable layouts) are tray balloons.
 2. **Tray and layouts** (done 2026-11-28): tray icon and menu, named layouts, startup
    layout, interval presets, bring-all-to-front, and a missing-image notification.
 3. **Image folders** (done 2026-12-03, 0.1.2): `images\default\` plus other image
-   folders, chosen per window with Ctrl+right-click, saved in layouts; one-time move of
-   loose images into `default\`.
+   folders, chosen per window with Ctrl+right-click, saved in layouts.
 
 ## Versioning
 

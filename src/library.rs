@@ -69,33 +69,6 @@ impl Libraries {
     }
 }
 
-/// Moves image files lying directly in `images\` into `images\default\`, once: only while
-/// the default folder doesn't exist yet. Returns how many files moved.
-pub fn move_loose_images(root: &Path) -> Result<usize, String> {
-    let default = root.join(DEFAULT_FOLDER);
-    if default.exists() || !root.is_dir() {
-        return Ok(0);
-    }
-    std::fs::create_dir(&default).map_err(|e| format!("{}: {e}", default.display()))?;
-    let loose: Vec<PathBuf> = std::fs::read_dir(root)
-        .map_err(|e| format!("{}: {e}", root.display()))?
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .map(|e| e.path())
-        .filter(|p| is_image(p))
-        .collect();
-    let mut moved = 0;
-    let mut errors = Vec::new();
-    for path in loose {
-        let Some(name) = path.file_name() else { continue };
-        match std::fs::rename(&path, default.join(name)) {
-            Ok(()) => moved += 1,
-            Err(e) => errors.push(format!("{}: {e}", path.display())),
-        }
-    }
-    if errors.is_empty() { Ok(moved) } else { Err(errors.join("\n")) }
-}
-
 pub struct Library {
     dir: PathBuf,
     files: Vec<PathBuf>,
@@ -259,32 +232,20 @@ mod tests {
     }
 
     #[test]
-    fn loose_images_move_into_default_once() {
-        let root = std::env::temp_dir().join(format!("my-images-migrate-test-{}", std::process::id()));
+    fn folders_list_default_first() {
+        let root = std::env::temp_dir().join(format!("my-images-folders-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("Space")).unwrap();
-        for name in ["a.png", "b.JPG", "notes.txt"] {
-            std::fs::write(root.join(name), b"x").unwrap();
+        for dir in ["Space", "default", "Pets 10", "Pets 9"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
         }
-        assert_eq!(move_loose_images(&root).unwrap(), 2);
-        assert!(root.join("default").join("a.png").is_file());
-        assert!(root.join("default").join("b.JPG").is_file());
-        assert!(root.join("notes.txt").is_file(), "only images move");
-        // Once the default folder exists, loose images stay where they are.
-        std::fs::write(root.join("c.png"), b"x").unwrap();
-        assert_eq!(move_loose_images(&root).unwrap(), 0);
-        assert!(root.join("c.png").is_file());
-
-        let libraries = Libraries::new(root.clone());
-        assert_eq!(libraries.folder_names(), ["default", "Space"]);
+        std::fs::write(root.join("stray.png"), b"x").unwrap();
+        assert_eq!(Libraries::new(root.clone()).folder_names(), ["default", "Pets 9", "Pets 10", "Space"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn missing_images_folder_is_left_alone() {
+    fn missing_images_folder_lists_default() {
         let root = std::env::temp_dir().join(format!("my-images-no-root-test-{}", std::process::id()));
-        assert_eq!(move_loose_images(&root).unwrap(), 0);
-        assert!(!root.exists());
         assert_eq!(Libraries::new(root).folder_names(), ["default"]);
     }
 

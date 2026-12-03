@@ -4,7 +4,7 @@ use crate::decoder::{Decoded, Decoder};
 use crate::frame::{Frame, Pending};
 use crate::header::TextEngine;
 use crate::layouts::{Layout, LayoutStore, LayoutWindow, suggested_name};
-use crate::library::{DEFAULT_FOLDER, Libraries, move_loose_images, same_folder};
+use crate::library::{DEFAULT_FOLDER, Libraries, same_folder};
 use crate::platform;
 use crate::prompt::{Prompt, PromptKind, PromptResult};
 use crate::settings::{DEFAULT_BOX, Settings, SettingsFile, WindowPlacement};
@@ -459,15 +459,6 @@ impl ApplicationHandler<UserEvent> for App {
             self.max_image = max;
         }
         self.start_tray();
-        // Images that used to lie directly in images\ move into images\default\, once.
-        match move_loose_images(self.libraries.root()) {
-            Ok(0) => {}
-            Ok(n) => {
-                let to = self.libraries.root().join(DEFAULT_FOLDER);
-                self.notify_as(Notice::Info, "Images moved", &format!("Moved {n} images into {}", to.display()));
-            }
-            Err(e) => self.notify("Could not move all images into the default folder", &e),
-        }
         self.start_watching();
 
         let startup = self.settings.startup_layout.clone();

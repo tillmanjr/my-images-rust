@@ -10,8 +10,7 @@ Put `my-images.exe` in a folder with an `images\` folder next to it, and run it.
 
 Images go in `images\default\`, the folder every window uses unless set otherwise. Each
 other subfolder of `images\` (say `images\Space\`) is an image folder a window can be set
-to use instead. Image files lying directly in `images\` are moved into `images\default\`
-the first time the app starts without a `default\` folder.
+to use instead. Image files lying directly in `images\` are ignored.
 
 ```
 my-images.exe
