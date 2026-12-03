@@ -46,13 +46,23 @@ pub struct Frame {
     /// Largest size the window may take, in logical pixels.
     pub bounds: Size,
     pub ctrl_mode: bool,
+    /// The top-left corner the user placed the window at, in physical pixels. Each refit
+    /// puts the window here, moving it only as far as needed to stay on screen; a later
+    /// image that fits goes back here. `None` until the window first has a position.
+    home: Option<PhysicalPosition<i32>>,
     /// The inner size last requested by `refit`, in physical pixels.
     fitted: PhysicalSize<u32>,
     pub cursor: (f64, f64),
 }
 
 impl Frame {
-    pub fn new(window: Rc<Window>, surface: Surface<OwnedDisplayHandle, Rc<Window>>, bounds: Size, folder: String) -> Self {
+    pub fn new(
+        window: Rc<Window>,
+        surface: Surface<OwnedDisplayHandle, Rc<Window>>,
+        bounds: Size,
+        folder: String,
+        home: Option<PhysicalPosition<i32>>,
+    ) -> Self {
         let fitted = window.inner_size();
         Self {
             window,
@@ -66,6 +76,7 @@ impl Frame {
             due: None,
             bounds,
             ctrl_mode: false,
+            home,
             fitted,
             cursor: (0.0, 0.0),
         }
@@ -98,24 +109,29 @@ impl Frame {
     }
 
     pub fn placement(&self) -> WindowPlacement {
-        let pos = self.window.outer_position().unwrap_or_default();
+        let pos = self.home();
         let image = self.current_path().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
         let folder = (!same_folder(&self.folder, DEFAULT_FOLDER)).then(|| self.folder.clone());
         WindowPlacement { x: pos.x, y: pos.y, box_width: self.bounds.w, box_height: self.bounds.h, folder, image }
     }
 
-    fn outer_rect(&self) -> Rect {
-        let pos = self.window.outer_position().unwrap_or_default();
-        let size = self.window.outer_size();
-        Rect { x: pos.x, y: pos.y, w: size.width as i32, h: size.height as i32 }
+    /// The user's top-left for the window; its current position if it has none yet.
+    fn home(&self) -> PhysicalPosition<i32> {
+        self.home.unwrap_or_else(|| self.window.outer_position().unwrap_or_default())
     }
 
-    /// Reshapes the window to the current picture within `bounds`, keeping the corner
-    /// nearest the screen edge in place.
+    /// Reshapes the window to the current picture within `bounds`, at the user's top-left
+    /// corner, moved only as far as needed to keep it inside its monitor's work area.
     pub fn refit(&mut self, text: &mut TextEngine) {
+        // While Ctrl is held the user is placing the window, so where it is now is home.
+        if self.ctrl_mode || self.home.is_none() {
+            self.home = self.window.outer_position().ok();
+        }
+        let home = self.home();
         let scale = self.window.scale_factor();
-        let old = self.outer_rect();
-        let work_area = platform::work_area_of(&self.window).unwrap_or(Rect { x: 0, y: 0, w: 1920, h: 1080 });
+        let size = self.window.outer_size();
+        let at_home = Rect { x: home.x, y: home.y, w: size.width as i32, h: size.height as i32 };
+        let work_area = platform::work_area_near(at_home).unwrap_or(Rect { x: 0, y: 0, w: 1920, h: 1080 });
         let bounds = Size {
             w: self.bounds.w.min(f64::from(work_area.w) / scale),
             h: self.bounds.h.min(f64::from(work_area.h) / scale),
@@ -131,7 +147,7 @@ impl Frame {
         };
         let w = (fitted.w * scale).round() as i32;
         let h = (fitted.h * scale).round() as i32;
-        let r = sizing::reanchor(old, w, h, work_area);
+        let r = sizing::clamp_into(Rect { x: home.x, y: home.y, w, h }, work_area);
 
         self.fitted = PhysicalSize::new(r.w as u32, r.h as u32);
         let _ = self.window.request_inner_size(self.fitted);
@@ -155,6 +171,9 @@ impl Frame {
     /// Returns whether the bounding box changed.
     pub fn exit_ctrl_mode(&mut self) -> bool {
         self.ctrl_mode = false;
+        // Wherever the user left the window (moved, or resized from the top or left edge)
+        // is its new top-left.
+        self.home = self.window.outer_position().ok();
         let inner = self.window.inner_size();
         let resized = inner.width.abs_diff(self.fitted.width) > 2 || inner.height.abs_diff(self.fitted.height) > 2;
         if resized {

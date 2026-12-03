@@ -137,11 +137,15 @@ impl App {
             .with_skip_taskbar(true)
             .with_visible(false)
             .with_inner_size(LogicalSize::new(bounds.w, bounds.h));
-        if let Some(p) = &placement {
-            // A monitor that is no longer connected: move onto the nearest one.
-            let r = Rect { x: p.x, y: p.y, w: bounds.w as i32, h: bounds.h as i32 };
-            let r = platform::work_area_near(r).map_or(r, |wa| sizing::clamp_into(r, wa));
-            attrs = attrs.with_position(PhysicalPosition::new(r.x, r.y));
+        // The saved top-left, kept exactly while it is on a monitor; one no longer
+        // connected moves onto the nearest monitor.
+        let home = placement.as_ref().map(|p| {
+            let corner = Rect { x: p.x, y: p.y, w: 1, h: 1 };
+            let corner = platform::work_area_near(corner).map_or(corner, |wa| sizing::clamp_into(corner, wa));
+            PhysicalPosition::new(corner.x, corner.y)
+        });
+        if let Some(home) = home {
+            attrs = attrs.with_position(home);
         }
 
         let window = match event_loop.create_window(attrs) {
@@ -174,7 +178,7 @@ impl App {
             _ => None,
         };
 
-        let mut frame = Frame::new(window, surface, bounds, folder);
+        let mut frame = Frame::new(window, surface, bounds, folder, home);
         frame.paused = paused;
         frame.due = (!paused).then(|| Instant::now() + self.interval());
         frame.message = message;

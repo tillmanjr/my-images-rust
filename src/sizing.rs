@@ -1,5 +1,5 @@
-//! Window geometry: fitting an image (plus header) into a bounding box, and keeping
-//! the corner nearest the screen edge in place when the window changes shape.
+//! Window geometry: fitting an image (plus header) into a bounding box, and keeping a
+//! window on screen.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Size {
@@ -46,17 +46,6 @@ pub fn fit_window(bounds: Size, image: Size, mut header_height: impl FnMut(f64) 
     let header = header_height(w);
     let image_h = (w * aspect).min((bounds.h - header).max(1.0));
     Size { w: w.round(), h: (header + image_h).round() }
-}
-
-/// Where a window of `new_w` x `new_h` goes when it replaces `old`: the corner of `old`
-/// nearest its monitor's work-area edges stays put, and the result is kept inside
-/// `work_area`.
-pub fn reanchor(old: Rect, new_w: i32, new_h: i32, work_area: Rect) -> Rect {
-    let anchor_right = (work_area.right() - old.right()) < (old.x - work_area.x);
-    let anchor_bottom = (work_area.bottom() - old.bottom()) < (old.y - work_area.y);
-    let x = if anchor_right { old.right() - new_w } else { old.x };
-    let y = if anchor_bottom { old.bottom() - new_h } else { old.y };
-    clamp_into(Rect { x, y, w: new_w, h: new_h }, work_area)
 }
 
 /// Moves `r` so it lies inside `area`, preferring its top-left when it is too large.
@@ -108,31 +97,17 @@ mod tests {
     const WA: Rect = Rect { x: 0, y: 0, w: 1920, h: 1040 };
 
     #[test]
-    fn top_left_window_keeps_top_left() {
-        let old = Rect { x: 50, y: 40, w: 400, h: 300 };
-        assert_eq!(reanchor(old, 200, 400, WA), Rect { x: 50, y: 40, w: 200, h: 400 });
+    fn fitting_window_stays_at_its_top_left() {
+        let r = Rect { x: 1500, y: 700, w: 400, h: 300 };
+        assert_eq!(clamp_into(r, WA), r);
     }
 
     #[test]
-    fn bottom_right_window_keeps_bottom_right() {
-        let old = Rect { x: 1500, y: 700, w: 400, h: 300 };
-        assert_eq!(reanchor(old, 200, 250, WA), Rect { x: 1700, y: 750, w: 200, h: 250 });
-    }
-
-    #[test]
-    fn top_right_window_keeps_top_right() {
-        let old = Rect { x: 1500, y: 10, w: 400, h: 300 };
-        assert_eq!(reanchor(old, 300, 200, WA), Rect { x: 1600, y: 10, w: 300, h: 200 });
-    }
-
-    #[test]
-    fn result_is_clamped() {
-        // Bottom-anchored at y=1000, growing to 400 tall: 600..1000 stays on screen.
-        let r = reanchor(Rect { x: 10, y: 900, w: 100, h: 100 }, 400, 400, WA);
-        assert_eq!(r, Rect { x: 10, y: 600, w: 400, h: 400 });
-        // Right-anchored near the right edge, growing past the left edge: clamped to x=0.
-        let r = reanchor(Rect { x: 1800, y: 10, w: 100, h: 100 }, 2000, 100, WA);
-        assert_eq!(r.x, 0);
+    fn window_moves_only_as_far_as_needed() {
+        // Too tall to fit below y=900: moves up just enough, x unchanged.
+        assert_eq!(clamp_into(Rect { x: 10, y: 900, w: 400, h: 400 }, WA), Rect { x: 10, y: 640, w: 400, h: 400 });
+        // Wider than the screen: the left edge wins.
+        assert_eq!(clamp_into(Rect { x: 1800, y: 10, w: 2000, h: 100 }, WA).x, 0);
         assert_eq!(clamp_into(Rect { x: -50, y: 2000, w: 100, h: 100 }, WA), Rect { x: 0, y: 940, w: 100, h: 100 });
     }
 }

@@ -5,7 +5,7 @@ use windows_sys::Win32::Foundation::{POINT, RECT};
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow,
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST,
@@ -20,13 +20,6 @@ pub fn work_area_near(r: Rect) -> Option<Rect> {
     let rect = RECT { left: r.x, top: r.y, right: r.right(), bottom: r.bottom() };
     // SAFETY: plain Win32 calls with valid pointers to stack values.
     unsafe { monitor_work_area(MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST)) }
-}
-
-/// Work area of the monitor the window is mostly on.
-pub fn work_area_of(window: &Window) -> Option<Rect> {
-    let hwnd = hwnd_of(window)?;
-    // SAFETY: the HWND belongs to a live winit window.
-    unsafe { monitor_work_area(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)) }
 }
 
 unsafe fn monitor_work_area(monitor: windows_sys::Win32::Graphics::Gdi::HMONITOR) -> Option<Rect> {

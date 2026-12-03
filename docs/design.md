@@ -78,9 +78,13 @@ Fixes and changes:
 - For each image, the window (title area plus image) takes the largest size that fits
   inside the box while the image area keeps the image's exact aspect ratio. This applies
   to portrait and landscape alike, and images may be scaled up.
-- When the window changes shape, the **corner nearest the screen edge stays put**: the
-  corner of the window closest to the nearest corner of its monitor's work area. The
-  window is kept inside the work area.
+- When the window changes shape, its **top-left corner stays put**. Each window
+  remembers the top-left the user gave it (by moving or resizing it in Ctrl mode, or
+  from its saved placement). An image too big to fit there moves the window only as far
+  as needed to stay inside its monitor's work area; the next image that fits goes back
+  to the remembered top-left, so the window never drifts. Layouts and settings save the
+  remembered top-left. (Changed 2026-12-03, 0.1.3: before, the corner nearest the screen
+  edge stayed put, and a window pushed by one image kept the pushed position.)
 - Per-monitor display scaling is respected, and a window moving between monitors
   re-renders crisply.
 
