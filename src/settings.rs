@@ -24,14 +24,17 @@ impl Default for Settings {
     }
 }
 
-/// Outer position in physical pixels; bounding box in logical pixels; the image shown,
-/// as a file name inside the images folder.
+/// Outer position in physical pixels; bounding box in logical pixels; the image folder
+/// (a subfolder of `images\`; `None` means the default folder); the image shown, as a file
+/// name inside that folder.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct WindowPlacement {
     pub x: i32,
     pub y: i32,
     pub box_width: f64,
     pub box_height: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
 }
@@ -82,7 +85,7 @@ mod tests {
             interval_secs: 60,
             stay_on_top: false,
             startup_layout: Some("Desk".into()),
-            last_window: Some(WindowPlacement { x: -1200, y: 40, box_width: 520.0, box_height: 380.0, image: Some("Saturn.png".into()) }),
+            last_window: Some(WindowPlacement { x: -1200, y: 40, box_width: 520.0, box_height: 380.0, folder: Some("Space".into()), image: Some("Saturn.png".into()) }),
         };
         let text = toml::to_string_pretty(&s).unwrap();
         assert_eq!(toml::from_str::<Settings>(&text).unwrap(), s);

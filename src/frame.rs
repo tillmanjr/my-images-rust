@@ -1,6 +1,7 @@
 //! One image window ("frame"): its state, geometry and drawing.
 
 use crate::header::{self, ANTIQUE_WHITE, GRAY, TextEngine};
+use crate::library::{DEFAULT_FOLDER, same_folder};
 use crate::picture::{Picture, rgb};
 use crate::platform;
 use crate::settings::WindowPlacement;
@@ -32,6 +33,8 @@ pub struct Frame {
     surface: Surface<OwnedDisplayHandle, Rc<Window>>,
     pub picture: Option<Picture>,
     pub pending: Option<Pending>,
+    /// The image folder (a subfolder of `images\`) this window takes its images from.
+    pub folder: String,
     /// Whether the window has been made visible; it stays hidden until its first image
     /// is ready.
     visible: bool,
@@ -43,25 +46,37 @@ pub struct Frame {
     /// Largest size the window may take, in logical pixels.
     pub bounds: Size,
     pub ctrl_mode: bool,
+    /// The top-left corner the user placed the window at, in physical pixels. Each refit
+    /// puts the window here, moving it only as far as needed to stay on screen; a later
+    /// image that fits goes back here. `None` until the window first has a position.
+    home: Option<PhysicalPosition<i32>>,
     /// The inner size last requested by `refit`, in physical pixels.
     fitted: PhysicalSize<u32>,
     pub cursor: (f64, f64),
 }
 
 impl Frame {
-    pub fn new(window: Rc<Window>, surface: Surface<OwnedDisplayHandle, Rc<Window>>, bounds: Size) -> Self {
+    pub fn new(
+        window: Rc<Window>,
+        surface: Surface<OwnedDisplayHandle, Rc<Window>>,
+        bounds: Size,
+        folder: String,
+        home: Option<PhysicalPosition<i32>>,
+    ) -> Self {
         let fitted = window.inner_size();
         Self {
             window,
             surface,
             picture: None,
             pending: None,
+            folder,
             visible: false,
             message: String::new(),
             paused: false,
             due: None,
             bounds,
             ctrl_mode: false,
+            home,
             fitted,
             cursor: (0.0, 0.0),
         }
@@ -86,6 +101,11 @@ impl Frame {
         }
     }
 
+    /// The folder name shown above the title; none for the default folder.
+    pub fn folder_label(&self) -> Option<&str> {
+        (!same_folder(&self.folder, DEFAULT_FOLDER)).then_some(self.folder.as_str())
+    }
+
     pub fn title(&self) -> String {
         match &self.picture {
             Some(p) => title_from_path(&p.path),
@@ -94,39 +114,46 @@ impl Frame {
     }
 
     pub fn placement(&self) -> WindowPlacement {
-        let pos = self.window.outer_position().unwrap_or_default();
+        let pos = self.home();
         let image = self.current_path().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
-        WindowPlacement { x: pos.x, y: pos.y, box_width: self.bounds.w, box_height: self.bounds.h, image }
+        let folder = (!same_folder(&self.folder, DEFAULT_FOLDER)).then(|| self.folder.clone());
+        WindowPlacement { x: pos.x, y: pos.y, box_width: self.bounds.w, box_height: self.bounds.h, folder, image }
     }
 
-    fn outer_rect(&self) -> Rect {
-        let pos = self.window.outer_position().unwrap_or_default();
-        let size = self.window.outer_size();
-        Rect { x: pos.x, y: pos.y, w: size.width as i32, h: size.height as i32 }
+    /// The user's top-left for the window; its current position if it has none yet.
+    fn home(&self) -> PhysicalPosition<i32> {
+        self.home.unwrap_or_else(|| self.window.outer_position().unwrap_or_default())
     }
 
-    /// Reshapes the window to the current picture within `bounds`, keeping the corner
-    /// nearest the screen edge in place.
+    /// Reshapes the window to the current picture within `bounds`, at the user's top-left
+    /// corner, moved only as far as needed to keep it inside its monitor's work area.
     pub fn refit(&mut self, text: &mut TextEngine) {
+        // While Ctrl is held the user is placing the window, so where it is now is home.
+        if self.ctrl_mode || self.home.is_none() {
+            self.home = self.window.outer_position().ok();
+        }
+        let home = self.home();
         let scale = self.window.scale_factor();
-        let old = self.outer_rect();
-        let work_area = platform::work_area_of(&self.window).unwrap_or(Rect { x: 0, y: 0, w: 1920, h: 1080 });
+        let size = self.window.outer_size();
+        let at_home = Rect { x: home.x, y: home.y, w: size.width as i32, h: size.height as i32 };
+        let work_area = platform::work_area_near(at_home).unwrap_or(Rect { x: 0, y: 0, w: 1920, h: 1080 });
         let bounds = Size {
             w: self.bounds.w.min(f64::from(work_area.w) / scale),
             h: self.bounds.h.min(f64::from(work_area.h) / scale),
         };
         let title = self.title();
+        let folder = self.folder_label().map(str::to_owned);
         let fitted = match &self.picture {
             Some(p) => {
                 let image = Size { w: f64::from(p.width()), h: f64::from(p.height()) };
-                sizing::fit_window(bounds, image, |w| text.header_height(&title, w, scale))
+                sizing::fit_window(bounds, image, |w| text.header_height(folder.as_deref(), &title, w, scale))
             }
             // Nothing to show: keep the whole box so the message has room.
             None => bounds,
         };
         let w = (fitted.w * scale).round() as i32;
         let h = (fitted.h * scale).round() as i32;
-        let r = sizing::reanchor(old, w, h, work_area);
+        let r = sizing::clamp_into(Rect { x: home.x, y: home.y, w, h }, work_area);
 
         self.fitted = PhysicalSize::new(r.w as u32, r.h as u32);
         let _ = self.window.request_inner_size(self.fitted);
@@ -150,6 +177,9 @@ impl Frame {
     /// Returns whether the bounding box changed.
     pub fn exit_ctrl_mode(&mut self) -> bool {
         self.ctrl_mode = false;
+        // Wherever the user left the window (moved, or resized from the top or left edge)
+        // is its new top-left.
+        self.home = self.window.outer_position().ok();
         let inner = self.window.inner_size();
         let resized = inner.width.abs_diff(self.fitted.width) > 2 || inner.height.abs_diff(self.fitted.height) > 2;
         if resized {
@@ -165,7 +195,7 @@ impl Frame {
     pub fn header_height_px(&self, text: &mut TextEngine) -> f64 {
         let scale = self.window.scale_factor();
         let width = f64::from(self.window.inner_size().width) / scale;
-        text.header_height(&self.title(), width, scale) * scale
+        text.header_height(self.folder_label(), &self.title(), width, scale) * scale
     }
 
     pub fn in_header(&self, text: &mut TextEngine, y: f64) -> bool {
@@ -173,7 +203,7 @@ impl Frame {
     }
 
     pub fn over_close_button(&self, x: f64, y: f64) -> bool {
-        self.ctrl_mode && header::hits_close_button(self.window.inner_size().width, self.window.scale_factor(), x, y)
+        self.ctrl_mode && header::hits_close_button(self.window.inner_size().width, self.window.scale_factor(), self.folder_label(), x, y)
     }
 
     /// In Ctrl mode, the edge or corner under the cursor, for resizing.
@@ -218,6 +248,8 @@ impl Frame {
         };
         let scale = self.window.scale_factor();
         let title = self.title();
+        let folder = self.folder_label().map(str::to_owned);
+        let folder = folder.as_deref();
         let header_px = (self.header_height_px(text).round() as u32).min(size.height);
         let (paused, ctrl_mode) = (self.paused, self.ctrl_mode);
 
@@ -258,9 +290,9 @@ impl Frame {
         let color = if paused { GRAY } else { ANTIQUE_WHITE };
         let width_logical = f64::from(size.width) / scale;
         let header_rows = (header_px * size.width) as usize;
-        text.draw(&mut buffer[..header_rows], size.width, &title, width_logical, scale, color);
+        text.draw(&mut buffer[..header_rows], size.width, folder, &title, width_logical, scale, color);
         if ctrl_mode {
-            header::draw_close_button(&mut buffer[..header_rows], size.width, scale, ANTIQUE_WHITE);
+            header::draw_close_button(&mut buffer[..header_rows], size.width, scale, folder, ANTIQUE_WHITE);
             draw_outline(&mut buffer, size.width, size.height, scale);
         }
 

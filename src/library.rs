@@ -1,9 +1,73 @@
-//! The shared, sorted list of image files in the images folder.
+//! The sorted lists of image files in the image folders: `images\default\` and its
+//! sibling subfolders of `images\`, one list per folder a window uses.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const EXTENSIONS: &[&str] = &["gif", "jpg", "jpeg", "png", "bmp", "tif", "tiff", "webp"];
+
+/// The folder inside `images\` that windows use unless set to another one.
+pub const DEFAULT_FOLDER: &str = "default";
+
+/// Whether two folder names mean the same folder (Windows folder names ignore case).
+pub fn same_folder(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
+/// The image folders under `images\`, each read when a window first uses it.
+pub struct Libraries {
+    root: PathBuf,
+    /// Keyed by lowercased folder name.
+    libraries: HashMap<String, Library>,
+}
+
+impl Libraries {
+    pub fn new(root: PathBuf) -> Self {
+        Self { root, libraries: HashMap::new() }
+    }
+
+    /// The `images\` folder holding the image folders.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The library for `folder`, read from disk on first use.
+    pub fn get(&mut self, folder: &str) -> &Library {
+        let root = &self.root;
+        self.libraries.entry(folder.to_lowercase()).or_insert_with(|| Library::new(root.join(folder)))
+    }
+
+    /// The library for `folder` if it has been read; an unread one counts as empty.
+    pub fn peek(&self, folder: &str) -> Option<&Library> {
+        self.libraries.get(&folder.to_lowercase())
+    }
+
+    /// Re-reads the folders still in use and forgets the rest.
+    pub fn rescan<'a>(&mut self, in_use: impl IntoIterator<Item = &'a str>) {
+        let keep: Vec<String> = in_use.into_iter().map(str::to_lowercase).collect();
+        self.libraries.retain(|key, _| keep.contains(key));
+        for library in self.libraries.values_mut() {
+            library.rescan();
+        }
+    }
+
+    /// The image folders on disk: the default folder first, then the others in natural order.
+    pub fn folder_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries
+                .filter_map(Result::ok)
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| !same_folder(n, DEFAULT_FOLDER))
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        names.sort_by(|a, b| natural_cmp(a, b));
+        names.insert(0, DEFAULT_FOLDER.to_string());
+        names
+    }
+}
 
 pub struct Library {
     dir: PathBuf,
@@ -165,6 +229,24 @@ mod tests {
         let l = lib(&["a.png", "c.png"]);
         assert_eq!(l.cycle_from(Some(Path::new("b.png"))).next(), Some(Path::new("c.png")));
         assert_eq!(l.cycle_back_from(Some(Path::new("b.png"))).next(), Some(Path::new("a.png")));
+    }
+
+    #[test]
+    fn folders_list_default_first() {
+        let root = std::env::temp_dir().join(format!("my-images-folders-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["Space", "default", "Pets 10", "Pets 9"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("stray.png"), b"x").unwrap();
+        assert_eq!(Libraries::new(root.clone()).folder_names(), ["default", "Pets 9", "Pets 10", "Space"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn missing_images_folder_lists_default() {
+        let root = std::env::temp_dir().join(format!("my-images-no-root-test-{}", std::process::id()));
+        assert_eq!(Libraries::new(root).folder_names(), ["default"]);
     }
 
     #[test]
