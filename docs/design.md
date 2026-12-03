@@ -26,11 +26,12 @@ Kept from 1.1.2:
 - A title area at the top shows a cleaned-up file name: the extension is dropped, `-`
   becomes a space, a space goes before each capital letter, and double spaces are
   collapsed. Long names wrap onto more lines.
-- Above the file name, the title area shows the window's image folder (e.g. "default",
-  "Space") on one line in small type (9 px on a 10 px line, against the title's 13 on
-  17), so a one-line title makes a header of about one and a half lines. A long folder
-  name is cut off at the text width. (Added 2026-12-03, 0.1.4.) In Ctrl mode the × sits
-  level with the folder line.
+- Above the file name, the title area shows the window's image folder (e.g. "Space")
+  on one line in small type (9 px on a 10 px line, against the title's 13 on 17), so a
+  one-line title makes a header of about one and a half lines. A long folder name is cut
+  off at the text width. Windows on the default folder show no folder line, and their
+  header is as before. (Added 2026-12-03, 0.1.4; default left out in 0.1.5.) In Ctrl
+  mode the × sits level with the header's first line.
 - Mouse on the image: **left** = next, **right** = previous, **middle** = pause/resume.
 - **Closing a window** is deliberate: only the × shown while Ctrl is held closes it.
   (Double-clicking the title used to close it too; removed because it was too easy

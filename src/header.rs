@@ -1,5 +1,5 @@
-//! The title area at the top of a frame: the image folder's name in small type, the
-//! wrapped file-name text under it, and the close button.
+//! The title area at the top of a frame: the image folder's name in small type (left
+//! out for the default folder), the wrapped file-name text under it, and the close button.
 
 use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Wrap};
 
@@ -59,21 +59,23 @@ impl TextEngine {
         Some(((width_logical - 2.0 * PAD_X) * scale) as f32)
     }
 
-    /// Header height, in logical pixels, for a window `width_logical` wide with title `text`.
-    pub fn header_height(&mut self, text: &str, width_logical: f64, scale: f64) -> f64 {
+    /// Header height, in logical pixels, for a window `width_logical` wide with title `text`
+    /// and, if given, a folder line.
+    pub fn header_height(&mut self, folder: Option<&str>, text: &str, width_logical: f64, scale: f64) -> f64 {
         let wrap = Self::header_wrap_px(width_logical, scale);
         let lines = self.layout(text, wrap, scale).layout_runs().count().max(1);
-        PAD_TOP + f64::from(FOLDER_LINE_PX) + lines as f64 * f64::from(LINE_PX) + PAD_BOTTOM
+        PAD_TOP + folder_line_px(folder) + lines as f64 * f64::from(LINE_PX) + PAD_BOTTOM
     }
 
     /// Draws a frame's header text into the header rows of a 0RGB pixel buffer `stride`
-    /// wide: `folder` on one small line (cut off at the text width), `title` wrapped below.
+    /// wide: `folder`, if given, on one small line (cut off at the text width), and
+    /// `title` wrapped below.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         pixels: &mut [u32],
         stride: u32,
-        folder: &str,
+        folder: Option<&str>,
         title: &str,
         width_logical: f64,
         scale: f64,
@@ -82,9 +84,11 @@ impl TextEngine {
         let wrap = Self::header_wrap_px(width_logical, scale);
         let x = (PAD_X * scale).round() as i32;
         let right = stride as i32 - x;
-        let folder_buffer = self.layout_sized(folder, None, scale, FOLDER_FONT_PX, FOLDER_LINE_PX);
-        self.paint(folder_buffer, pixels, stride, (x, (PAD_TOP * scale).round() as i32), right, color);
-        let title_top = ((PAD_TOP + f64::from(FOLDER_LINE_PX)) * scale).round() as i32;
+        if let Some(folder) = folder {
+            let folder_buffer = self.layout_sized(folder, None, scale, FOLDER_FONT_PX, FOLDER_LINE_PX);
+            self.paint(folder_buffer, pixels, stride, (x, (PAD_TOP * scale).round() as i32), right, color);
+        }
+        let title_top = ((PAD_TOP + folder_line_px(folder)) * scale).round() as i32;
         self.draw_at(pixels, stride, title, (x, title_top), wrap, scale, color);
     }
 
@@ -139,25 +143,35 @@ impl TextEngine {
     }
 }
 
+/// Height of the folder line, in logical pixels: none without a folder to show.
+fn folder_line_px(folder: Option<&str>) -> f64 {
+    if folder.is_some() { f64::from(FOLDER_LINE_PX) } else { 0.0 }
+}
+
+/// Height of the header's first line: the folder line if shown, else the title's first line.
+fn first_line_px(folder: Option<&str>) -> f64 {
+    if folder.is_some() { f64::from(FOLDER_LINE_PX) } else { f64::from(LINE_PX) }
+}
+
 /// The close button's square, in physical pixels: centered in the header's right padding,
-/// level with the folder line.
-pub fn close_button_rect(window_w: u32, scale: f64) -> (i32, i32, i32) {
+/// level with the header's first line.
+pub fn close_button_rect(window_w: u32, scale: f64, folder: Option<&str>) -> (i32, i32, i32) {
     let size = (CLOSE_SIZE * scale).round() as i32;
     let x = window_w as i32 - ((PAD_X * scale) / 2.0).round() as i32 - size / 2;
-    let y = ((PAD_TOP + f64::from(FOLDER_LINE_PX) / 2.0) * scale).round() as i32 - size / 2;
+    let y = ((PAD_TOP + first_line_px(folder) / 2.0) * scale).round() as i32 - size / 2;
     (x, y, size)
 }
 
 /// Generous hit area around the close button: the right padding, down to the bottom of
-/// the folder line plus the bottom padding.
-pub fn hits_close_button(window_w: u32, scale: f64, x: f64, y: f64) -> bool {
+/// the header's first line plus the bottom padding.
+pub fn hits_close_button(window_w: u32, scale: f64, folder: Option<&str>, x: f64, y: f64) -> bool {
     let left = f64::from(window_w) - PAD_X * scale;
-    let bottom = (PAD_TOP + f64::from(FOLDER_LINE_PX) + PAD_BOTTOM) * scale;
+    let bottom = (PAD_TOP + first_line_px(folder) + PAD_BOTTOM) * scale;
     x >= left && y < bottom
 }
 
-pub fn draw_close_button(pixels: &mut [u32], stride: u32, scale: f64, color: [u8; 3]) {
-    let (x0, y0, size) = close_button_rect(stride, scale);
+pub fn draw_close_button(pixels: &mut [u32], stride: u32, scale: f64, folder: Option<&str>, color: [u8; 3]) {
+    let (x0, y0, size) = close_button_rect(stride, scale, folder);
     let rows = pixels.len() as i32 / stride as i32;
     let thickness = (1.5 * scale).max(1.0);
     // Two diagonals, anti-aliased by distance from each line.
