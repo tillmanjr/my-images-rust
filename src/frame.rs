@@ -282,7 +282,7 @@ impl Frame {
         let color = if paused { GRAY } else { ANTIQUE_WHITE };
         let width_logical = f64::from(size.width) / scale;
         let header_rows = (header_px * size.width) as usize;
-        text.draw(&mut buffer[..header_rows], size.width, &title, width_logical, scale, color);
+        text.draw(&mut buffer[..header_rows], size.width, &self.folder, &title, width_logical, scale, color);
         if ctrl_mode {
             header::draw_close_button(&mut buffer[..header_rows], size.width, scale, ANTIQUE_WHITE);
             draw_outline(&mut buffer, size.width, size.height, scale);
