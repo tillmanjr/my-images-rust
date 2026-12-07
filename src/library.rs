@@ -3,7 +3,9 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use crate::title::TitleRules;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 const EXTENSIONS: &[&str] = &["gif", "jpg", "jpeg", "png", "bmp", "tif", "tiff", "webp"];
 
@@ -72,11 +74,13 @@ impl Libraries {
 pub struct Library {
     dir: PathBuf,
     files: Vec<PathBuf>,
+    /// The folder's own title rules (its `titles.toml`); `None` uses the default rule.
+    title_rules: Option<Rc<TitleRules>>,
 }
 
 impl Library {
     pub fn new(dir: PathBuf) -> Self {
-        let mut library = Self { dir, files: Vec::new() };
+        let mut library = Self { dir, files: Vec::new(), title_rules: None };
         library.rescan();
         library
     }
@@ -85,7 +89,11 @@ impl Library {
         &self.dir
     }
 
-    /// Re-reads the folder. A missing folder yields an empty library.
+    pub fn title_rules(&self) -> Option<Rc<TitleRules>> {
+        self.title_rules.clone()
+    }
+
+    /// Re-reads the folder and its title rules. A missing folder yields an empty library.
     pub fn rescan(&mut self) {
         let mut files: Vec<PathBuf> = match std::fs::read_dir(&self.dir) {
             Ok(entries) => entries
@@ -98,6 +106,7 @@ impl Library {
         };
         files.sort_by(|a, b| compare_paths(a, b));
         self.files = files;
+        self.title_rules = TitleRules::load(&self.dir).map(Rc::new);
     }
 
     /// Every file once, starting with the one before `current` and going backwards.
@@ -198,7 +207,7 @@ mod tests {
     fn lib(names: &[&str]) -> Library {
         let mut files: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
         files.sort_by(|a, b| compare_paths(a, b));
-        Library { dir: PathBuf::new(), files }
+        Library { dir: PathBuf::new(), files, title_rules: None }
     }
 
     #[test]

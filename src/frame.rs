@@ -6,7 +6,7 @@ use crate::picture::{Picture, rgb};
 use crate::platform;
 use crate::settings::WindowPlacement;
 use crate::sizing::{self, Rect, Size};
-use crate::title::title_from_path;
+use crate::title::{TitleRules, title_from_path};
 use softbuffer::Surface;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -35,6 +35,8 @@ pub struct Frame {
     pub pending: Option<Pending>,
     /// The image folder (a subfolder of `images\`) this window takes its images from.
     pub folder: String,
+    /// The folder's own title rules; `None` uses the default rule.
+    pub title_rules: Option<Rc<TitleRules>>,
     /// Whether the window has been made visible; it stays hidden until its first image
     /// is ready.
     visible: bool,
@@ -70,6 +72,7 @@ impl Frame {
             picture: None,
             pending: None,
             folder,
+            title_rules: None,
             visible: false,
             message: String::new(),
             paused: false,
@@ -108,7 +111,7 @@ impl Frame {
 
     pub fn title(&self) -> String {
         match &self.picture {
-            Some(p) => title_from_path(&p.path),
+            Some(p) => title_from_path(&p.path, self.title_rules.as_deref()),
             None => self.message.clone(),
         }
     }

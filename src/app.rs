@@ -4,7 +4,7 @@ use crate::decoder::{Decoded, Decoder};
 use crate::frame::{Frame, Pending};
 use crate::header::TextEngine;
 use crate::layouts::{Layout, LayoutStore, LayoutWindow, suggested_name};
-use crate::library::{DEFAULT_FOLDER, Libraries, same_folder};
+use crate::library::{DEFAULT_FOLDER, Libraries, Library, same_folder};
 use crate::platform;
 use crate::prompt::{Prompt, PromptKind, PromptResult};
 use crate::settings::{DEFAULT_BOX, Settings, SettingsFile, WindowPlacement};
@@ -167,6 +167,7 @@ impl App {
         let folder = placement.as_ref().and_then(|p| p.folder.clone()).unwrap_or_else(|| DEFAULT_FOLDER.to_string());
         let library = self.libraries.get(&folder);
         let message = no_images_message(library.dir());
+        let title_rules = library.title_rules();
         // The placement's own image if it is still there; otherwise the next one after it.
         // The window stays hidden until its image has been decoded.
         let wanted_name = placement.and_then(|p| p.image);
@@ -182,6 +183,7 @@ impl App {
         frame.paused = paused;
         frame.due = (!paused).then(|| Instant::now() + self.interval());
         frame.message = message;
+        frame.title_rules = title_rules;
         self.frames.insert(id, frame);
         self.request_picture(id, wanted.as_deref().or(after.as_deref()), Step::NextUnshown, found);
         missing
@@ -390,6 +392,12 @@ impl App {
         }
         for frame in self.frames.values_mut() {
             frame.message = no_images_message(&self.libraries.root().join(&frame.folder));
+            let title_rules = self.libraries.peek(&frame.folder).and_then(Library::title_rules);
+            if title_rules != frame.title_rules {
+                // A changed `titles.toml` can change the header's height.
+                frame.title_rules = title_rules;
+                frame.refit(&mut self.text);
+            }
             frame.window.request_redraw();
         }
     }
@@ -421,9 +429,11 @@ impl App {
         }
         let library = self.libraries.get(&folder);
         let (message, empty) = (no_images_message(library.dir()), library.cycle_from(None).next().is_none());
+        let title_rules = library.title_rules();
         let Some(frame) = self.frames.get_mut(&id) else { return };
         frame.folder = folder;
         frame.message = message;
+        frame.title_rules = title_rules;
         if empty {
             // Nothing to show from the new folder: show its "No images found" message.
             frame.picture = None;

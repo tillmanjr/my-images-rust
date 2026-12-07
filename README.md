@@ -67,6 +67,21 @@ spaces, and words run together in CamelCase are split (`BanditFro.jpg` → "Band
 `Sanctuary-Fountain.png` → "Sanctuary Fountain", `IMG_0650.JPG` → "IMG 0650"). Long
 titles wrap onto more lines.
 
+An image folder can use its own title rules in place of that tidying. Put a `titles.toml`
+in the folder, e.g. `images\concert_tickets\titles.toml`:
+
+```toml
+rules = [["_", ", "], ["-", " "], ["DOG", "D.O.G."]]
+```
+
+Each rule is `[from, to]`. The file name (without its extension) is read from left to
+right; at each point the rules are tried in order, and the first one whose `from` text
+starts there writes its `to` text and skips past the match. Characters no rule matches are
+kept as they are. With the rules above, `DOG-Live_Fillmore_1999.jpg` → "D.O.G. Live,
+Fillmore, 1999". Nothing else is changed: no CamelCase splitting, and spaces are kept as
+written. Matching is case-sensitive. Edits to the file show up without a restart; a file
+that can't be read is ignored and the folder uses the default tidying.
+
 A window using an image folder other than `default` also shows that folder's name in
 small type above the title.
 
