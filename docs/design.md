@@ -23,9 +23,9 @@ behavior). `cSharpReference/MyImages/` is the build in daily use. The whole
 Kept from 1.1.2:
 
 - Borderless, always on top (unless Stay on top is turned off in the tray), dark background `rgb(32,32,32)`.
-- A title area at the top shows a cleaned-up file name: the extension is dropped, `-`
-  becomes a space, a space goes before each capital letter, and double spaces are
-  collapsed. Long names wrap onto more lines.
+- A title area at the top shows a cleaned-up file name (the rules are under **Title
+  cleanup** below, unless the folder has its own title rules). Long names wrap onto
+  more lines.
 - **Per-folder title rules** (added 2026-12-06, 0.1.7): an image folder with a
   `titles.toml` (`rules = [["_", ", "], ["-", " "], ["DOG", "D.O.G."]]`) uses those rules
   *instead of* the default cleanup. The stem is walked by index; at each position the
@@ -182,12 +182,12 @@ Notifications (missing images, unreadable layouts) are tray balloons.
 
 - All of the app's files live **next to the exe**, making it portable alongside
   `images\`.
-  - `settings.toml`: interval, stay on top, startup layout name, and the last-closed window's
+  - `settings.toml`: interval, stay on top, startup layout name, and the last-used window's
     position, bounding box, image folder, and image.
   - `layouts\<name>.toml`: one file per layout. For each window: image folder (omitted
     for the default), image file name (relative to that folder), position, bounding box,
     paused, and its depth in the stack of the layout's windows (`stack`, 1 = front;
-    added 2026-12-16). Windows are listed in screen order (top to bottom, left to
+    added 2026-12-16, 0.1.7). Windows are listed in screen order (top to bottom, left to
     right), not stacking order.
 - **Startup:** if a startup layout is set, it's loaded. Otherwise one window opens at
   the last-used position and bounding box, running, on the last-shown image (or the
@@ -231,6 +231,10 @@ Notifications (missing images, unreadable layouts) are tray balloons.
    layout, interval presets, bring-all-to-front, and a missing-image notification.
 3. **Image folders** (done 2026-12-03, 0.1.2): `images\default\` plus other image
    folders, chosen per window with Ctrl+right-click, saved in layouts.
+4. **Per-folder title rules** (done 2026-12-06, 0.1.7): a `titles.toml` in an image
+   folder replaces the default title cleanup for that folder.
+5. **Layout stacking order** (done 2026-12-16, 0.1.7): layouts save and restore how
+   overlapping windows are stacked; Bring all windows to front keeps that order.
 
 ## Versioning
 
