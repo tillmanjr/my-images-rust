@@ -25,6 +25,7 @@ pub enum Action {
     SetInterval(u64),
     ToggleStayOnTop,
     BringToFront,
+    About,
     Quit,
 }
 
@@ -165,6 +166,7 @@ fn build_menu(state: &MenuState) -> (Menu, HashMap<MenuId, Action>) {
     let _ = menu.append(&check(a, "Stay on top", state.stay_on_top, Action::ToggleStayOnTop));
     let _ = menu.append(&item(a, "Bring all windows to front", Action::BringToFront));
     let _ = menu.append(&PredefinedMenuItem::separator());
+    let _ = menu.append(&item(a, "About My Images", Action::About));
     let _ = menu.append(&item(a, "Quit", Action::Quit));
     (menu, actions)
 }
@@ -172,4 +174,35 @@ fn build_menu(state: &MenuState) -> (Menu, HashMap<MenuId, Action>) {
 fn app_icon() -> Icon {
     const SIZE: u32 = 32;
     Icon::from_rgba(icon_art::rgba(SIZE), SIZE, SIZE).expect("icon dimensions match the buffer")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tray_icon::menu::MenuItemKind;
+
+    fn label(kind: &MenuItemKind) -> String {
+        match kind {
+            MenuItemKind::MenuItem(i) => i.text(),
+            MenuItemKind::Check(i) => i.text(),
+            MenuItemKind::Submenu(i) => i.text(),
+            MenuItemKind::Predefined(_) => "—".into(),
+            _ => "?".into(),
+        }
+    }
+
+    #[test]
+    fn about_sits_above_quit() {
+        let state = MenuState {
+            layouts: Vec::new(),
+            startup_layout: None,
+            current_layout: None,
+            interval_secs: 30,
+            stay_on_top: true,
+        };
+        let (menu, actions) = build_menu(&state);
+        let labels: Vec<String> = menu.items().iter().map(label).collect();
+        assert_eq!(labels[labels.len() - 4..], ["Bring all windows to front", "—", "About My Images", "Quit"], "{labels:?}");
+        assert!(actions.values().any(|a| matches!(a, Action::About)));
+    }
 }

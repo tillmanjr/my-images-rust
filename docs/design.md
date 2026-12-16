@@ -174,6 +174,11 @@ The app's home; left or right click opens the menu:
 - Bring all windows to front (also pulls them back inside their monitor); with Stay on
   top off it raises them above other windows without making them stay on top. Their
   stacking order among themselves is kept.
+- About My Images (added 2026-12-16, 0.1.8): a message box with the version, the exe's
+  build date and time (stamped in UTC by `build.rs`, shown in this PC's local time) and
+  the folder this copy runs from (the exe's folder, or `--home`). It runs on its own
+  thread so the slideshow keeps going; only one is open at a time. `build.rs` reruns on
+  any source change so local builds get a current stamp.
 - Quit (remembers the focused window as the last-used one)
 
 Notifications (missing images, unreadable layouts) are tray balloons.

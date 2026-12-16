@@ -140,6 +140,7 @@ Left- or right-click the tray icon. Hovering over it shows the version.
 | Interval | The timer presets, with the current one checked |
 | Stay on top | On by default. Turned off, the windows can be covered by other windows. Applies to all windows at once. |
 | Bring all windows to front | Raises every window, keeping their stacking order, and pulls any that are off-screen back onto their monitor |
+| About My Images | Shows the version, when this exe was built (local time) and the folder it runs from |
 | Quit | Remembers the last-used window, then exits |
 
 In the name prompt, Enter saves, Esc cancels, Ctrl+V or Shift+Insert pastes and Ctrl+A
@@ -230,6 +231,7 @@ debug builds keep one for log output.
 | Source | Holds |
 |---|---|
 | `src/main.rs` | Startup, `--home`, the one-copy-per-folder check |
+| `src/about.rs` | The About box text and the stamped build time |
 | `src/app.rs` | The app: windows, timer, mouse and keyboard, tray actions, layouts |
 | `src/frame.rs` | One image window: state, size and position, drawing |
 | `src/header.rs` | The title area: text layout and the × |
