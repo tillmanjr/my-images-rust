@@ -17,6 +17,10 @@ pub struct LayoutWindow {
     pub placement: WindowPlacement,
     #[serde(default)]
     pub paused: bool,
+    /// Depth in the stack of the layout's windows when saved: 1 = front. Absent in
+    /// layouts saved before stacking was recorded; those load in no particular order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<u32>,
 }
 
 pub struct LayoutStore {
@@ -108,6 +112,7 @@ mod tests {
         LayoutWindow {
             placement: WindowPlacement { x: 10, y: -20, box_width: 400.0, box_height: 300.0, folder: None, image: Some(image.into()) },
             paused,
+            stack: None,
         }
     }
 
@@ -120,6 +125,32 @@ mod tests {
         assert!(text.contains("[[window]]"), "{text}");
         assert_eq!(text.matches("folder = ").count(), 1, "the default folder is left out: {text}");
         assert_eq!(toml::from_str::<Layout>(&text).unwrap(), layout);
+    }
+
+    #[test]
+    fn stacking_round_trips() {
+        let mut front = window("Saturn.png", false);
+        front.stack = Some(1);
+        let mut back = window("Green Eye.jpg", false);
+        back.stack = Some(2);
+        let layout = Layout { windows: vec![back, front] };
+        let text = toml::to_string_pretty(&layout).unwrap();
+        assert!(text.contains("stack = 2"), "{text}");
+        assert_eq!(toml::from_str::<Layout>(&text).unwrap(), layout);
+    }
+
+    #[test]
+    fn layouts_without_stacking_still_load() {
+        let text = "[[window]]
+x = 10
+y = -20
+box_width = 400.0
+box_height = 300.0
+image = \"a.png\"
+";
+        let layout: Layout = toml::from_str(text).unwrap();
+        assert_eq!(layout.windows, [window("a.png", false)]);
+        assert!(!toml::to_string_pretty(&layout).unwrap().contains("stack"));
     }
 
     #[test]

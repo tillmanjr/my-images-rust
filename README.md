@@ -124,7 +124,7 @@ Left- or right-click the tray icon. Hovering over it shows the version.
 | Layouts ▸ *name* | Load · Rename… · Load at startup (check mark; the startup layout is labeled "(startup)") · Delete… (asks first) |
 | Interval | The timer presets, with the current one checked |
 | Stay on top | On by default. Turned off, the windows can be covered by other windows. Applies to all windows at once. |
-| Bring all windows to front | Raises every window, and pulls any that are off-screen back onto their monitor |
+| Bring all windows to front | Raises every window, keeping their stacking order, and pulls any that are off-screen back onto their monitor |
 | Quit | Remembers the last-used window, then exits |
 
 In the name prompt, Enter saves, Esc cancels, Ctrl+V or Shift+Insert pastes and Ctrl+A
@@ -133,12 +133,13 @@ says so before you press Enter.
 
 ## Layouts and startup
 
-A layout records every open window: its position, size limit, image folder, current image
-and whether it's paused.
+A layout records every open window: its position, size limit, image folder, current image,
+whether it's paused, and how overlapping windows are stacked.
 
 - **Loading** a layout closes the current windows and opens the layout's. If a saved image
   is gone, that window opens in its place on the next image instead, and a tray message
   lists the missing files.
+- Overlapping windows come back stacked as they were when the layout was saved.
 - **Load at startup** makes a layout open whenever the app starts. Without one, the app
   reopens the last-used window: its position, size limit, folder and image.
 - The last-used window is the one most recently clicked or focused. It's saved as it
@@ -177,6 +178,7 @@ box_height = 400.0
 folder = "Space"            # left out for the default folder
 image = "Saturn.png"        # file name inside the window's image folder
 paused = true
+stack = 1                   # 1 = front; how this window sits among the layout's windows
 ```
 
 ## Troubleshooting
@@ -223,8 +225,9 @@ debug builds keep one for log output.
 | `src/tray.rs`, `src/icon_art.rs` | Tray icon, menu and notifications |
 | `src/prompt.rs` | The layout-name prompt |
 | `src/settings.rs`, `src/layouts.rs` | `settings.toml` and `layouts\*.toml` |
+| `src/stacking.rs` | Restoring a layout's stacking order as its windows appear |
 | `src/instance.rs` | Detecting a copy already running from the same folder |
-| `src/platform.rs` | Win32 calls winit doesn't cover (monitors, menus, message boxes, clipboard) |
+| `src/platform.rs` | Win32 calls winit doesn't cover (monitors, menus, message boxes, clipboard, stacking order) |
 
 ## Version
 
