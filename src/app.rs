@@ -4,6 +4,7 @@ use crate::decoder::{Decoded, Decoder};
 use crate::frame::{Frame, Pending};
 use crate::header::TextEngine;
 use crate::layouts::{Layout, LayoutStore, LayoutWindow, suggested_name};
+use crate::stacking::{self, Slot};
 use crate::library::{DEFAULT_FOLDER, Libraries, Library, same_folder};
 use crate::platform;
 use crate::prompt::{Prompt, PromptKind, PromptResult};
@@ -115,13 +116,15 @@ impl App {
     }
 
     /// Opens an image window. Returns the placement's image name if that image was
-    /// missing (the window then shows the next one instead).
+    /// missing (the window then shows the next one instead). `stack` is its depth in a
+    /// layout being loaded.
     fn open_frame(
         &mut self,
         event_loop: &ActiveEventLoop,
         placement: Option<WindowPlacement>,
         after: Option<PathBuf>,
         paused: bool,
+        stack: Option<u32>,
     ) -> Option<String> {
         let Some(context) = &self.context else { return None };
         let bounds = placement
@@ -181,6 +184,7 @@ impl App {
 
         let mut frame = Frame::new(window, surface, bounds, folder, home);
         frame.paused = paused;
+        frame.stack = stack;
         frame.due = (!paused).then(|| Instant::now() + self.interval());
         frame.message = message;
         frame.title_rules = title_rules;
@@ -254,8 +258,40 @@ impl App {
             frame.picture = Some(picture);
         }
         frame.refit(&mut self.text);
+        let first_showing = !frame.is_visible();
         frame.show();
+        if first_showing {
+            self.slot_in(decoded.key);
+        }
         self.remember(decoded.key);
+    }
+
+    /// A layout's window has just appeared: put it at its saved depth among the layout's
+    /// windows already showing.
+    fn slot_in(&self, id: WindowId) {
+        let Some(frame) = self.frames.get(&id) else { return };
+        let Some(stack) = frame.stack else { return };
+        let shown = self
+            .frames
+            .iter()
+            .filter(|&(other, f)| *other != id && f.is_visible())
+            .filter_map(|(other, f)| f.stack.map(|depth| (*other, depth)));
+        let above = match stacking::slot(stack, shown) {
+            Slot::Top => None,
+            Slot::Below(other) => self.frames.get(&other).map(|f| f.window.as_ref()),
+        };
+        platform::place_below(&frame.window, above);
+    }
+
+    /// The frames from front to back.
+    fn frames_front_to_back(&self) -> Vec<WindowId> {
+        let ids: Vec<WindowId> = self.frames.keys().copied().collect();
+        let windows: Vec<&winit::window::Window> = ids.iter().map(|id| self.frames[id].window.as_ref()).collect();
+        let mut order: Vec<WindowId> = platform::front_to_back(&windows).into_iter().map(|i| ids[i]).collect();
+        // Any window Windows did not report goes at the back rather than being lost.
+        let unlisted: Vec<WindowId> = ids.iter().filter(|id| !order.contains(id)).copied().collect();
+        order.extend(unlisted);
+        order
     }
 
     /// Moves a frame to another image and restarts its countdown.
@@ -335,7 +371,7 @@ impl App {
         placement.y += offset;
         placement.image = None;
         let after = frame.current_path().map(Path::to_path_buf);
-        self.open_frame(event_loop, Some(placement), after, false);
+        self.open_frame(event_loop, Some(placement), after, false, None);
     }
 
     fn start_watching(&mut self) {
@@ -475,7 +511,7 @@ impl ApplicationHandler<UserEvent> for App {
         let loaded = startup.is_some_and(|name| self.load_layout(event_loop, &name));
         if !loaded {
             let placement = self.settings.last_window.clone();
-            self.open_frame(event_loop, placement, None, false);
+            self.open_frame(event_loop, placement, None, false, None);
         }
         if self.frames.is_empty() {
             event_loop.exit();
@@ -700,7 +736,7 @@ impl App {
                     Some(id) => self.new_frame_next_to(event_loop, id),
                     None => {
                         let placement = self.settings.last_window.clone().map(|p| WindowPlacement { image: None, ..p });
-                        self.open_frame(event_loop, placement, None, false);
+                        self.open_frame(event_loop, placement, None, false, None);
                     }
                 }
             }
@@ -750,6 +786,8 @@ impl App {
                 self.rebuild_tray_menu();
             }
             Action::BringToFront => {
+                // Raising and focusing reorder the windows; put them back as they were.
+                let order = self.frames_front_to_back();
                 for frame in self.frames.values_mut() {
                     // Passing through the other level and back raises the window: above
                     // other always-on-top windows, or (when not staying on top) to the top
@@ -766,6 +804,9 @@ impl App {
                 if let Some(frame) = target.and_then(|id| self.frames.get(&id)) {
                     frame.window.focus_window();
                 }
+                let windows: Vec<&winit::window::Window> =
+                    order.iter().filter_map(|id| self.frames.get(id)).map(|f| f.window.as_ref()).collect();
+                platform::restack(&windows);
             }
             Action::Quit => self.quit(event_loop),
         }
@@ -795,7 +836,7 @@ impl App {
         let missing: Vec<String> = layout
             .windows
             .into_iter()
-            .filter_map(|w| self.open_frame(event_loop, Some(w.placement), None, w.paused))
+            .filter_map(|w| self.open_frame(event_loop, Some(w.placement), None, w.paused, w.stack))
             .collect();
         if !missing.is_empty() {
             self.notify(&format!("Missing images in \u{201c}{name}\u{201d}"), &missing.join(", "));
@@ -862,8 +903,13 @@ impl App {
     }
 
     fn save_layout(&mut self, name: &str) {
-        let mut windows: Vec<LayoutWindow> =
-            self.frames.values().map(|f| LayoutWindow { placement: f.placement(), paused: f.paused }).collect();
+        let mut windows: Vec<LayoutWindow> = (1..)
+            .zip(self.frames_front_to_back())
+            .map(|(depth, id)| {
+                let f = &self.frames[&id];
+                LayoutWindow { placement: f.placement(), paused: f.paused, stack: Some(depth) }
+            })
+            .collect();
         // Top-to-bottom, left-to-right, so the file reads in screen order.
         windows.sort_by_key(|w| (w.placement.y, w.placement.x));
         match self.layouts.save(name, &Layout { windows }) {

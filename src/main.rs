@@ -14,6 +14,7 @@ mod platform;
 mod prompt;
 mod settings;
 mod sizing;
+mod stacking;
 mod title;
 mod tray;
 

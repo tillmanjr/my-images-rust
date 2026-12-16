@@ -48,6 +48,8 @@ pub struct Frame {
     /// Largest size the window may take, in logical pixels.
     pub bounds: Size,
     pub ctrl_mode: bool,
+    /// Depth in its layout's stack (1 = front), for slotting it in when it first appears.
+    pub stack: Option<u32>,
     /// The top-left corner the user placed the window at, in physical pixels. Each refit
     /// puts the window here, moving it only as far as needed to stay on screen; a later
     /// image that fits goes back here. `None` until the window first has a position.
@@ -74,6 +76,7 @@ impl Frame {
             folder,
             title_rules: None,
             visible: false,
+            stack: None,
             message: String::new(),
             paused: false,
             due: None,
@@ -95,6 +98,10 @@ impl Frame {
             Some(Pending { target: Some(target) }) => Some(target),
             _ => self.current_path(),
         }
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.visible
     }
 
     pub fn show(&mut self) {
