@@ -26,6 +26,15 @@ Kept from 1.1.2:
 - A title area at the top shows a cleaned-up file name: the extension is dropped, `-`
   becomes a space, a space goes before each capital letter, and double spaces are
   collapsed. Long names wrap onto more lines.
+- **Per-folder title rules** (added 2026-12-06, 0.1.7): an image folder with a
+  `titles.toml` (`rules = [["_", ", "], ["-", " "], ["DOG", "D.O.G."]]`) uses those rules
+  *instead of* the default cleanup. The stem is walked by index; at each position the
+  rules are tried in order, the first whose `from` matches there appends its `to` and
+  advances past the match (so replacements can differ in length), and if none matches the
+  character is appended unchanged. Nothing else is applied: no camel-case splitting or
+  whitespace collapsing. Matching is case-sensitive; empty `from`s are ignored. The file is
+  read with the folder's image list, so edits apply live through the folder watcher; a
+  missing, unreadable or empty file means the default rule.
 - Above the file name, the title area shows the window's image folder (e.g. "Space")
   on one line in small type (9 px on a 10 px line, against the title's 13 on 17), so a
   one-line title makes a header of about one and a half lines. A long folder name is cut
