@@ -1,5 +1,6 @@
 //! The application: owns the image library, the frames, and the event loop handlers.
 
+use crate::about;
 use crate::decoder::{Decoded, Decoder};
 use crate::frame::{Frame, Pending};
 use crate::header::TextEngine;
@@ -807,6 +808,10 @@ impl App {
                 let windows: Vec<&winit::window::Window> =
                     order.iter().filter_map(|id| self.frames.get(id)).map(|f| f.window.as_ref()).collect();
                 platform::restack(&windows);
+            }
+            Action::About => {
+                let built = about::built_unix().and_then(platform::local_time);
+                platform::inform("About My Images", &about::about_text(env!("CARGO_PKG_VERSION"), built, &self.home));
             }
             Action::Quit => self.quit(event_loop),
         }

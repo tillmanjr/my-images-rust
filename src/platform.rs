@@ -1,14 +1,17 @@
 //! The few Win32 calls winit does not cover.
 
+use crate::about::ClockTime;
 use crate::sizing::Rect;
-use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+use std::sync::atomic::{AtomicBool, Ordering};
+use windows_sys::Win32::Foundation::{FILETIME, HWND, POINT, RECT, SYSTEMTIME};
+use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GW_HWNDNEXT, GetCursorPos, GetTopWindow, GetWindow, HWND_TOP, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GW_HWNDNEXT, GetCursorPos, GetTopWindow, GetWindow, HWND_TOP, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_SETFOREGROUND, MB_TOPMOST,
     MB_YESNO, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MessageBoxW, PostMessageW, SetForegroundWindow,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NULL,
 };
@@ -251,5 +254,86 @@ mod tests {
         assert_eq!(hwnds_front_to_back(&w.0), [0, 2, 1]);
         place_hwnd_below(b, None);
         assert_eq!(hwnds_front_to_back(&w.0), [1, 0, 2]);
+    }
+}
+
+/// `unix_secs` (seconds since 1970, UTC) as this PC's local time, using the time zone
+/// rules in force on that date.
+pub fn local_time(unix_secs: u64) -> Option<ClockTime> {
+    let utc = utc_system_time(unix_secs)?;
+    let mut local: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    // SAFETY: both pointers are to live SYSTEMTIMEs; a null zone means the PC's own.
+    (unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) } != 0).then(|| clock(&local))
+}
+
+/// `unix_secs` as UTC.
+#[cfg(test)]
+fn utc_time(unix_secs: u64) -> Option<ClockTime> {
+    utc_system_time(unix_secs).map(|t| clock(&t))
+}
+
+fn utc_system_time(unix_secs: u64) -> Option<SYSTEMTIME> {
+    // FILETIME counts 100 ns steps from 1601; 1970 is 11,644,473,600 s later.
+    let ticks = unix_secs.checked_add(11_644_473_600)?.checked_mul(10_000_000)?;
+    let file_time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+    let mut utc: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    // SAFETY: both pointers are to live structs.
+    (unsafe { FileTimeToSystemTime(&file_time, &mut utc) } != 0).then_some(utc)
+}
+
+fn clock(t: &SYSTEMTIME) -> ClockTime {
+    ClockTime { year: t.wYear, month: t.wMonth, day: t.wDay, hour: t.wHour, minute: t.wMinute }
+}
+
+/// An information box with an OK button, shown on its own thread so the image windows
+/// keep running meanwhile. Only one is open at a time; asking again while it is open
+/// does nothing.
+pub fn inform(title: &str, text: &str) {
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    if OPEN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (title, text) = (wide(title), wide(text));
+    std::thread::spawn(move || {
+        // SAFETY: both strings are NUL-terminated and outlive the call.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONINFORMATION | MB_TOPMOST | MB_SETFOREGROUND,
+            );
+        }
+        OPEN.store(false, Ordering::SeqCst);
+    });
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::*;
+
+    fn minutes(t: ClockTime) -> i64 {
+        // Days from a fixed origin are enough to compare two nearby times.
+        let days = |y: i64, m: i64, d: i64| {
+            let (y, m) = if m <= 2 { (y - 1, m + 12) } else { (y, m) };
+            365 * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + d
+        };
+        (days(t.year.into(), t.month.into(), t.day.into()) * 24 + i64::from(t.hour)) * 60 + i64::from(t.minute)
+    }
+
+    #[test]
+    fn converts_to_utc() {
+        let t = utc_time(1_797_431_520).unwrap();
+        assert_eq!(t, ClockTime { year: 2026, month: 12, day: 16, hour: 14, minute: 32 });
+    }
+
+    #[test]
+    fn local_time_is_utc_shifted_by_a_real_offset() {
+        // Winter and summer, so a daylight-saving zone is checked on both sides.
+        for secs in [1_797_431_520, 1_782_907_200] {
+            let offset = minutes(local_time(secs).unwrap()) - minutes(utc_time(secs).unwrap());
+            assert!(offset.abs() <= 14 * 60 && offset % 15 == 0, "offset {offset} min at {secs}");
+        }
     }
 }
