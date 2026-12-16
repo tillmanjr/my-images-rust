@@ -1,16 +1,16 @@
 //! The few Win32 calls winit does not cover.
 
 use crate::sizing::Rect;
-use windows_sys::Win32::Foundation::{POINT, RECT};
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
 use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GW_HWNDNEXT, GetCursorPos, GetTopWindow, GetWindow, HWND_TOP, IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_TOPMOST,
     MB_YESNO, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MessageBoxW, PostMessageW, SetForegroundWindow,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NULL,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NULL,
 };
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
@@ -79,7 +79,62 @@ pub fn popup_menu(window: &Window, entries: &[MenuEntry]) -> Option<usize> {
     }
 }
 
-fn hwnd_of(window: &Window) -> Option<windows_sys::Win32::Foundation::HWND> {
+/// The stacking order of `windows`: indexes into it, front window first.
+pub fn front_to_back(windows: &[&Window]) -> Vec<usize> {
+    let hwnds: Vec<HWND> = windows.iter().filter_map(|w| hwnd_of(w)).collect();
+    if hwnds.len() != windows.len() {
+        return (0..windows.len()).collect();
+    }
+    hwnds_front_to_back(&hwnds)
+}
+
+/// Moves `window` directly behind `above`, or in front of the windows at its level if
+/// `above` is `None`, without activating it.
+pub fn place_below(window: &Window, above: Option<&Window>) {
+    let Some(hwnd) = hwnd_of(window) else { return };
+    match above.map(hwnd_of) {
+        None => place_hwnd_below(hwnd, None),
+        Some(Some(above)) => place_hwnd_below(hwnd, Some(above)),
+        Some(None) => {}
+    }
+}
+
+/// Stacks `windows` in this order, front first, in front of the other windows at their
+/// level, without activating any of them.
+pub fn restack(front_to_back: &[&Window]) {
+    let hwnds: Vec<HWND> = front_to_back.iter().filter_map(|w| hwnd_of(w)).collect();
+    restack_hwnds(&hwnds);
+}
+
+fn hwnds_front_to_back(hwnds: &[HWND]) -> Vec<usize> {
+    let mut order = Vec::with_capacity(hwnds.len());
+    // SAFETY: walks the top-level windows from the front; the calls only read handles.
+    let mut next = unsafe { GetTopWindow(std::ptr::null_mut()) };
+    while !next.is_null() && order.len() < hwnds.len() {
+        if let Some(i) = hwnds.iter().position(|&h| h == next) {
+            order.push(i);
+        }
+        next = unsafe { GetWindow(next, GW_HWNDNEXT) };
+    }
+    order
+}
+
+fn place_hwnd_below(hwnd: HWND, above: Option<HWND>) {
+    // SAFETY: changes only the stacking order: no move, resize or activation.
+    unsafe {
+        SetWindowPos(hwnd, above.unwrap_or(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+
+fn restack_hwnds(hwnds: &[HWND]) {
+    let mut above = None;
+    for &hwnd in hwnds {
+        place_hwnd_below(hwnd, above);
+        above = Some(hwnd);
+    }
+}
+
+fn hwnd_of(window: &Window) -> Option<HWND> {
     let handle = window.window_handle().ok()?;
     let RawWindowHandle::Win32(h) = handle.as_raw() else {
         return None;
@@ -125,5 +180,76 @@ pub fn clipboard_text() -> Option<String> {
         }
         CloseClipboard();
         text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP};
+
+    /// Hidden topmost windows, like the app's frames before they are shown. Hidden
+    /// windows keep a place in the stacking order too.
+    struct Windows(Vec<HWND>);
+
+    impl Windows {
+        fn new(n: usize) -> Self {
+            let class: Vec<u16> = "STATIC".encode_utf16().chain(std::iter::once(0)).collect();
+            let hwnds = (0..n)
+                .map(|_| {
+                    // SAFETY: a system window class and a NUL-terminated class name; every
+                    // other argument is optional.
+                    let hwnd = unsafe {
+                        CreateWindowExW(
+                            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                            class.as_ptr(),
+                            std::ptr::null(),
+                            WS_POPUP,
+                            0,
+                            0,
+                            10,
+                            10,
+                            std::ptr::null_mut(),
+                            std::ptr::null_mut(),
+                            std::ptr::null_mut(),
+                            std::ptr::null(),
+                        )
+                    };
+                    assert!(!hwnd.is_null(), "could not create a test window");
+                    hwnd
+                })
+                .collect();
+            Self(hwnds)
+        }
+    }
+
+    impl Drop for Windows {
+        fn drop(&mut self) {
+            for &hwnd in &self.0 {
+                // SAFETY: windows this test created on this thread.
+                unsafe { DestroyWindow(hwnd) };
+            }
+        }
+    }
+
+    #[test]
+    fn restacks_and_reads_back_the_order() {
+        let w = Windows::new(3);
+        let (a, b, c) = (w.0[0], w.0[1], w.0[2]);
+        restack_hwnds(&[b, c, a]);
+        assert_eq!(hwnds_front_to_back(&w.0), [1, 2, 0]);
+        restack_hwnds(&[c, a, b]);
+        assert_eq!(hwnds_front_to_back(&w.0), [2, 0, 1]);
+    }
+
+    #[test]
+    fn places_a_window_behind_another() {
+        let w = Windows::new(3);
+        let (a, b, c) = (w.0[0], w.0[1], w.0[2]);
+        restack_hwnds(&[a, b, c]);
+        place_hwnd_below(c, Some(a));
+        assert_eq!(hwnds_front_to_back(&w.0), [0, 2, 1]);
+        place_hwnd_below(b, None);
+        assert_eq!(hwnds_front_to_back(&w.0), [1, 0, 2]);
     }
 }

@@ -163,7 +163,8 @@ The app's home; left or right click opens the menu:
   prompt always stays on top. With it off, the windows still have no taskbar buttons,
   so Bring all windows to front is the way to get covered windows back.
 - Bring all windows to front (also pulls them back inside their monitor); with Stay on
-  top off it raises them above other windows without making them stay on top
+  top off it raises them above other windows without making them stay on top. Their
+  stacking order among themselves is kept.
 - Quit (remembers the focused window as the last-used one)
 
 Notifications (missing images, unreadable layouts) are tray balloons.
@@ -176,7 +177,9 @@ Notifications (missing images, unreadable layouts) are tray balloons.
     position, bounding box, image folder, and image.
   - `layouts\<name>.toml`: one file per layout. For each window: image folder (omitted
     for the default), image file name (relative to that folder), position, bounding box,
-    paused.
+    paused, and its depth in the stack of the layout's windows (`stack`, 1 = front;
+    added 2026-12-16). Windows are listed in screen order (top to bottom, left to
+    right), not stacking order.
 - **Startup:** if a startup layout is set, it's loaded. Otherwise one window opens at
   the last-used position and bounding box, running, on the last-shown image (or the
   next one after it, if that file is gone). Saved when the window closes and on Ctrl
@@ -187,6 +190,12 @@ Notifications (missing images, unreadable layouts) are tray balloons.
   still opens at its saved position and size, shows the next image in the list
   instead, and keeps its saved paused state; a tray notification lists the missing
   files (as `Space\name.jpg` for a window in another image folder).
+- **Stacking order:** overlapping windows come back stacked as they were saved. Windows
+  appear one by one as their images finish decoding; each is slotted in directly behind
+  the nearest already-shown window saved in front of it (or in front of them all), so
+  the stack is right at every step and nothing reshuffles. Saving reads the order from
+  Windows. Layouts saved before `stack` existed load as before, in whatever order the
+  images finish decoding.
 - Position memory beyond this is expected to grow with later extensions.
 
 ## Technology
