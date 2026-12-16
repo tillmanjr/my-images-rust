@@ -256,6 +256,7 @@ None. This is a desktop app with no network services.
 
 ## Status
 
-Done: 1.1.2 behavior with its bugs fixed, the tray icon and layouts, and image folders.
+Done: 1.1.2 behavior with its bugs fixed, the tray icon and layouts, image folders,
+per-folder title rules, and layout stacking order.
 Ideas for later, in [docs/design.md](docs/design.md): staggered timers, a per-window
 interval, and a window for managing layouts.
